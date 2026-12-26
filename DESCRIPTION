@@ -1,7 +1,7 @@
 Package: fhirbuild
 Type: Package
 Title: Build and Inspect HL7 FHIR Interoperability Workflows
-Version: 0.2.0
+Version: 0.3.0.9000
 Authors@R: person("Ronald Fabricio", "Salas Guerrero",
     email = "fabriciosalasguerrero@gmail.com",
     role = c("aut", "cre", "cph"),
@@ -15,7 +15,10 @@ Description: Builds linked HL7 FHIR R4 resources from explicitly mapped
     synthetic subset, and translate or archive explicitly scoped synthetic
     HL7 v2, V3 and CDA inputs. These are not clinical validators.
     Optional shared-model functions use the separately installed 'fhircore'
-    release with an explicit version, interface and local model fingerprint gate.
+    release or exact development candidate with explicit version, interface
+    and local model fingerprint gates. Experimental structural inspection,
+    reviewed synthetic cross-version copying and bounded native ADT batching
+    are opt-in and do not imply complete FHIR conformance.
     The optional native demonstration requires a separately compiled,
     trusted local runner; the package does not ship or build it, download
     models or execute network requests during installation or checking.
@@ -23,7 +26,7 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
 Imports: fhirviews (>= 0.5.1), jsonlite
-Suggests: testthat (>= 3.0.0), digest, xml2, fhircore (>= 0.1.0)
+Suggests: testthat (>= 3.0.0), digest, xml2, fhircore (>= 0.0.0.9000)
 Config/testthat/edition: 3
 URL: https://github.com/f-slg/fhirbuild
 BugReports: https://github.com/f-slg/fhirbuild/issues
