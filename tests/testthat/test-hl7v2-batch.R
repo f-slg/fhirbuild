@@ -29,7 +29,10 @@ batch_workload <- function(n) {
 }
 test_that("100 and 1000 framed ADT messages retain exact one-by-one parity", {
   native <- batch_runner()
-  for (n in c(100L,1000L)) {
+  # The dedicated full batch CI keeps 100+1000. Integration smoke explicitly
+  # opts into 100 only; all hostile frame/identity tests still run.
+  n_set <- if (identical(Sys.getenv("FHIRBUILD_BATCH_SMOKE"),"true")) 100L else c(100L,1000L)
+  for (n in n_set) {
     messages <- batch_workload(n)
     bt <- system.time(result <- build_hl7v2_batch(messages,native$path,native$sha))
     expect_identical(result$identity_scope,"invocation_only_no_cross_call_state")
