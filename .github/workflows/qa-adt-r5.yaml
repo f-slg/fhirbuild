@@ -1,0 +1,63 @@
+name: Bounded synthetic HL7v2 A01 to R5 admission preview
+on:
+  push:
+    branches: ['experiment/native-adt-r5-admission']
+    paths: ['R/hl7v2-r5-adt.R','NAMESPACE','man/build_hl7v2_r5_adt.Rd','tests/testthat/test-hl7v2-r5-adt.R','.github/workflows/qa-adt-r5.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Stage exact companion sources and local R5 package, vendor Rust dependencies
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1";git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          fetch_exact "$RUNNER_TEMP/core" https://github.com/f-slg/fhircore.git 429a67d2ad7d8d9bf42ba85bcd0937fdb763a607
+          fetch_exact "$RUNNER_TEMP/views" https://github.com/f-slg/fhirviews.git 8c5f4805699398f66080965fe4de7cf87510d8de
+          Rscript -e 'install.packages(c("testthat","digest","xml2","jsonlite","fhirviews","processx"))'
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["RUNNER_TEMP"])/"core"
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          version="5.0.0"
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              lock=next(r for r in csv.DictReader(f) if r["version"]==version)
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"adt-r5"
+          root.mkdir(); archive=root/"source.tgz"; output=root/"package"; output.mkdir()
+          subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{PACKAGES[version]}/{version}","-o",str(archive)],check=True)
+          with archive.open("rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest()==lock["archive_sha256"]
+          extract_selected(archive,output);archive.unlink()
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write(f"QA_R5_ADT_MODEL={output}\n")
+          PY
+          work="$RUNNER_TEMP/adt-r5-native"
+          mkdir -p "$work/.cargo"
+          cargo vendor --locked --manifest-path rust/er7/Cargo.toml "$work/vendor" > "$work/.cargo/config.toml"
+          echo "QA_R5_ADT_WORK=$work" >> "$GITHUB_ENV"
+          echo "QA_R5_ADT_CORE=429a67d2ad7d8d9bf42ba85bcd0937fdb763a607" >> "$GITHUB_ENV"
+      - name: Build exact runner and R package offline
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" QA_R5_ADT_WORK="$QA_R5_ADT_WORK" QA_SRC="$GITHUB_WORKSPACE" CORE="$RUNNER_TEMP/core" VIEWS="$RUNNER_TEMP/views" bash -euo pipefail -c '
+            cd "$QA_R5_ADT_WORK"
+            cargo build --locked --offline --release -j 2 --manifest-path "$QA_SRC/rust/er7/Cargo.toml" --bin fhirbuild-er7 --target-dir "$QA_R5_ADT_WORK/target"
+            R CMD INSTALL "$CORE" "$VIEWS" "$QA_SRC"
+          '
+          echo "QA_R5_ADT_RUNNER=$QA_R5_ADT_WORK/target/release/fhirbuild-er7" >> "$GITHUB_ENV"
+      - name: Actual R5 A01 preview, exact model and explicit negative controls offline
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" QA_R5_ADT_MODEL="$QA_R5_ADT_MODEL" QA_R5_ADT_CORE="$QA_R5_ADT_CORE" QA_R5_ADT_RUNNER="$QA_R5_ADT_RUNNER" Rscript -e 'library(fhirbuild);library(testthat); stopifnot(as.character(packageVersion("fhircore"))=="0.1.0.9000",nzchar(Sys.getenv("QA_R5_ADT_RUNNER")));test_file("tests/testthat/test-hl7v2-r5-adt.R",stop_on_failure=TRUE,reporter="summary")'
