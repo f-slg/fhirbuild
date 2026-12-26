@@ -1,0 +1,24 @@
+name: synthetic-adt-bulk
+on:
+  push:
+    branches: ['experiment/hl7v2-adt-r4']
+    paths: ['rust/er7/src/bin/adt-bench.rs','.github/workflows/synthetic-adt-bulk.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-adt-bulk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and quantify synthetic 1k/10k/100k workload
+        run: |
+          rustc --version
+          cargo build --release --manifest-path rust/er7/Cargo.toml --bin adt-bench
+          for n in 1000 10000 100000; do
+            /usr/bin/time -f 'peak_RSS_KiB=%M' rust/er7/target/release/adt-bench "$n"
+          done
