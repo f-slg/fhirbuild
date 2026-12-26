@@ -1,0 +1,38 @@
+name: Bounded offline OperationOutcome evidence intake
+on:
+  push:
+    branches: ['experiment/offline-outcome-intake']
+    paths: ['R/outcome-intake.R','NAMESPACE','man/build_outcome_report.Rd','tests/testthat/test-outcome-intake.R','.github/workflows/offline-outcome-intake.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Exact staged companion dependencies
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          fetch_exact "$RUNNER_TEMP/core-candidate" https://github.com/f-slg/fhircore.git af19c2e66c9910ada47d05b273dc464cea5b518f
+          fetch_exact "$RUNNER_TEMP/views-candidate" https://github.com/f-slg/fhirviews.git 8c5f4805699398f66080965fe4de7cf87510d8de
+          Rscript -e 'install.packages(c("testthat","digest","xml2","jsonlite","fhirviews","processx"))'
+          R CMD INSTALL "$RUNNER_TEMP/core-candidate" "$RUNNER_TEMP/views-candidate"
+          R CMD build .
+          R CMD INSTALL fhirbuild_0.3.0.9000.tar.gz
+      - name: Installed API evidence intake in offline network namespace
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" Rscript -e 'library(fhirbuild);library(testthat);test_file("tests/testthat/test-outcome-intake.R",stop_on_failure=TRUE,reporter="summary")'
+      - name: Ordinary source package check, no native or external models
+        run: R CMD check --no-manual fhirbuild_0.3.0.9000.tar.gz

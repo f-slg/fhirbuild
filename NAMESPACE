@@ -31,3 +31,5 @@ export(build_semantic_r4_r5)
 export(build_hl7v2_batch)
 
 export(build_hl7v2_oru)
+
+export(build_outcome_report)
