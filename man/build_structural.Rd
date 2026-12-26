@@ -5,7 +5,7 @@
 build_structural(model, resource, strict = TRUE)
 }
 \arguments{
-\item{model}{Shared core model handle opened by build_core_model; exact R4 or R5 only.}
+\item{model}{Shared core model handle opened by build_core_model; exact R4/R5 or restricted additional releases.}
 \item{resource}{Named R list or a literal JSON object of a synthetic resource
 with explicit DEMO- logical id.}
 \item{strict}{If TRUE, first structural violation throws a structured error.
@@ -15,7 +15,7 @@ If FALSE, returns rejected diagnosis and no partial resource.}
 distinguishing checked gates and unexamined semantics; or rejection with no resource.}
 \description{Experimental explicit synthetic structural subset for Patient,
 Observation, Encounter, Immunization, Organization and DiagnosticReport.
-Uses the shared version-specific base snapshot paths, required/cardinality and
+Additional DSTU2/STU3/R4B/R6 snapshot release-specific gates allow only Patient and Observation fields. R6 is experimental. Uses the shared version-specific base snapshot paths, required/cardinality and
 concrete choice types, including selected nested BackboneElement paths.
 This is not a general FHIR validator.}
 \details{Supports selected primitive and explicitly constrained Coding,
