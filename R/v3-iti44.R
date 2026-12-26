@@ -1,9 +1,9 @@
 # Synthetic-only, offline translation of one HL7 V3 NE2008 add interaction.
 # This local, fail-closed grammar is not the HL7/IHE schema and does not
 # implement SOAP, PIX matching, acknowledgement, registry update or validation.
-v3_error <- function(code) {
+v3_error <- function(code, expected = NULL, count = NULL) {
   fail("Synthetic V3 adapter rejected input or failed its local contract.",
-       "fhirbuild_v3_error", code = code)
+       "fhirbuild_v3_error", code = code, expected = expected, count = count)
 }
 
 v3_xml <- function(document) {
@@ -45,8 +45,11 @@ v3_xml <- function(document) {
 # children in order, exact unqualified attributes, no hidden mixed content.
 # NA in the attribute specification denotes a value checked by the caller.
 v3_shape <- function(node, attrs = character(), children = character(), text = FALSE) {
-  actual <- xml2::xml_attrs(node)
-  if (!setequal(names(actual), names(attrs))) v3_error("unsupported_attribute")
+  # XPath attribute axis excludes namespace declarations by construction.
+  attribute_nodes <- xml2::xml_find_all(node, "./@*")
+  actual <- stats::setNames(xml2::xml_text(attribute_nodes), xml2::xml_name(attribute_nodes))
+  if (length(actual) != length(attrs) || !setequal(as.character(names(actual)), as.character(names(attrs))))
+    v3_error("unsupported_attribute", expected = names(attrs), count = length(actual))
   for (n in names(attrs)) {
     if (!is.na(attrs[[n]]) && !identical(unname(actual[[n]]), unname(attrs[[n]])))
       v3_error("unexpected_attribute_value")

@@ -37,7 +37,9 @@ test_that("exact synthetic V3 add maps explicitly to R4 without claiming identit
   skip_if_not_installed("xml2")
   skip_if_not_installed("digest")
   x <- charToRaw(v3_fixture())
-  a <- build_v3_patient_add(x)
+  a <- tryCatch(build_v3_patient_add(x), fhirbuild_v3_error = function(e) {
+    stop(paste("Synthetic fixture failed:", e$code, "expected attrs:", paste(e$expected, collapse = ","), "actual count:", e$count), call. = FALSE)
+  })
   expect_identical(a$target, "4.0.1")
   expect_identical(a$source_interaction, "PRPA_IN201301UV02")
   expect_identical(a$resource$resourceType, "Patient")
