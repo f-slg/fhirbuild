@@ -70,12 +70,13 @@ row_probe <- function(type, required) {
     stage <- "serialization"
     b <- jsonlite::parse_json(build_bundle_json(graph,base_url="https://example.invalid/fhir"),
                               simplifyVector=FALSE)
+    stage <- "identity"
     stopifnot(length(b$entry)==1L,identical(b$entry[[1L]]$resource$resourceType,type),
               identical(b$entry[[1L]]$resource$id,"DEMO-COVERAGE"))
     list(status=if(length(required)) "accepted_id_only_missing_model_required" else "accepted_id_only",
          reason="id_and_type_verified_not_clinically_validated")
   },error=function(e) {
-    if (inherits(e,"simpleError") && stage=="serialization")
+    if (stage=="identity")
       stop("Coverage invariant failed at synthetic serialization stage")
     list(status=paste0("rejected_",stage),reason=class(e)[[1L]])
   })
