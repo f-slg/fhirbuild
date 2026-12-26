@@ -17,11 +17,11 @@ for name in ("adt.rs","oru.rs"):
 (qa/"src/lib.rs").write_bytes(prefix+b"\n"+(source/"tools/qa-er7-rcall/ffi.rs").read_bytes())
 print("EXACT_CONVERTER_PREFIX_SHA256",hashlib.sha256(prefix).hexdigest())
 crate=source/"rust/er7"
-assert '"' not in str(crate)
+assert '"' not in crate.as_posix()
 (qa/"Cargo.toml").write_text(
     '[package]\nname="fhirbuild-er7-qa-ffi"\nversion="0.0.1"\nedition="2021"\npublish=false\n'
     '[lib]\ncrate-type=["staticlib"]\n[dependencies]\n'
-    f'fhirbuild-er7={{path="{crate}"}}\nsha2="=0.10.9"\n',encoding="utf-8")
+    f'fhirbuild-er7={{path="{crate.as_posix()}"}}\nsha2="=0.10.9"\n',encoding="utf-8")
 # Keep all original locked packages/checksums exactly and add only the local QA root.
 original_lock=(crate/"Cargo.lock").read_text(encoding="utf-8")
 root='\n[[package]]\nname = "fhirbuild-er7-qa-ffi"\nversion = "0.0.1"\ndependencies = [\n "fhirbuild-er7",\n "sha2",\n]\n'
