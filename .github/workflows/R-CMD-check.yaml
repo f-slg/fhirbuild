@@ -28,11 +28,26 @@ jobs:
         with:
           r-version: ${{ matrix.r }}
           use-public-rspm: true
+      - name: Checkout exact optional fhircore candidate for dependency resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/fhircore-candidate"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git 05c2a73b8d82678a2fbaabf9ca66baee63d4e351
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "05c2a73b8d82678a2fbaabf9ca66baee63d4e351"
+          Rscript -e 'cat(paste0("FHIRBUILD_CORE_SOURCE=",normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"fhircore-candidate"),winslash="/"),"\n"),file=Sys.getenv("GITHUB_ENV"),append=TRUE)'
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          extra-packages: any::rcmdcheck, local::${{ env.FHIRBUILD_CORE_SOURCE }}
           needs: check
-          cache-version: 1
+          cache: 'false'
+      - name: Verify installed exact local core source
+        shell: Rscript {0}
+        run: |
+          stopifnot(as.character(utils::packageVersion("fhircore"))=="0.0.0.9000",
+                    nzchar(Sys.getenv("FHIRBUILD_CORE_SOURCE")))
       - name: Check package from source
         shell: Rscript {0}
         run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")
