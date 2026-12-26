@@ -5,7 +5,7 @@ This R package API does not convert clinical semantics. It recognizes a narrow s
 ```r
 library(fhirbuild)
 # Only a controlled synthetic fixture; file bytes remain unchanged.
-bytes <- readBin("synthetic-cda.xml", "raw", n = 1048576L)
+bytes <- readBin("synthetic-cda.xml", "raw", n = 1048577L)
 out <- build_cda_archive(bytes, target = "4.0.1")
 out$source_sha256
 out$bundle
