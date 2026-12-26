@@ -1,0 +1,93 @@
+name: Inspect exact historical residual definitions
+on:
+  push:
+    branches: ['experiment/legacy-structural-residuals']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['3.0.2','1.0.2']
+    env:
+      FHIRBUILD_CORE_SHA: 970ca940f6e3b1ba58de8722de98bbb8967b83da
+      FHIRBUILD_MODERN_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install stable fhirviews and exact shared multirelease core
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/core-candidate"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "$FHIRBUILD_CORE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","testthat","xml2","fhirviews")); stopifnot(as.character(packageVersion("fhirviews"))=="0.5.1")'
+          R CMD INSTALL "$core"
+          R CMD INSTALL .
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+      - name: Verify exact model archive and extract selected definitions in CI
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          version=os.environ["FHIRBUILD_MODERN_VERSION"]
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              lock=next(r for r in csv.DictReader(f) if r["version"]==version)
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"modern-inspector"
+          root.mkdir()
+          archive=root/"model.tgz"
+          package=PACKAGES[version]
+          subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{version}","-o",str(archive)],check=True)
+          with archive.open("rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest()==lock["archive_sha256"]
+          dest=root/"model"
+          dest.mkdir()
+          extract_selected(archive,dest)
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write(f"FHIRBUILD_MODERN_DIRECTORY={dest}\n")
+              if version=="5.0.0":
+                  f.write(f"FHIRBUILD_R5_INSPECTION_DIRECTORY={dest}\n")
+          PY
+      - name: Inspect only exact pinned legacy datatype and constrained fields
+        run: |
+          Rscript - <<'RS'
+          library(fhirbuild)
+          library(fhircore)
+          v <- Sys.getenv("FHIRBUILD_MODERN_VERSION")
+          dir <- Sys.getenv("FHIRBUILD_MODERN_DIRECTORY")
+          model <- build_core_model(dir,v,Sys.getenv("FHIRBUILD_CORE_SHA"))
+          fields <- function(x) print(x[,c("path","min","max","type_codes","type_profiles","target_profiles","content_reference","legacy_name_reference")],row.names=FALSE)
+          ed <- core_model_datatype_elements(model$handle,"ElementDefinition")
+          cat("ED fingerprint",ed$fingerprint,"classification",ed$classification,"\n")
+          fields(ed$elements[grepl("^ElementDefinition\\.[^.]+$",ed$elements$path),])
+          target_type <- if(v=="1.0.2") "PaymentReconciliation" else "Linkage"
+          path <- if(v=="1.0.2") "PaymentReconciliation.total" else "Linkage.item.resource"
+          el <- build_core_elements(model,target_type)$elements
+          row <- el[el$path==path,]
+          fields(row)
+          print(row$type_details)
+          uris <- unique(unlist(c(row$type_profiles,row$target_profiles)))
+          for(uri in uris) {
+            name <- sub(".*/","",uri)
+            candidate <- file.path(dir,paste0("StructureDefinition-",name,".json"))
+            if(file.exists(candidate)) {
+              data <- readBin(candidate,"raw",n=file.info(candidate)$size)
+              cat("PROFILE",name,"sha256",digest::digest(data,algo="sha256",serialize=FALSE),"\n")
+              z <- jsonlite::parse_json(rawToChar(data),simplifyVector=FALSE)
+              print(z[c("url","id","kind","type","constrainedType","base","baseDefinition","derivation","abstract")])
+              diff <- z$differential$element
+              print(lapply(diff,function(e) e[intersect(names(e),c("path","min","max","type","fixedCode","fixedUri","patternCode","patternUri","constraint","binding","slicing"))]))
+            } else cat("No by-name profile file",name,"\n")
+          }
+          RS
