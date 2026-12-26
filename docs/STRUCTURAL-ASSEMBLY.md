@@ -4,7 +4,7 @@ Use the shared exact fhircore candidate model handle. The API constructs an expl
 
 ```r
 m <- build_core_model("local/extracted/package", "4.0.1",
-  candidate_sha = "f6ba4d1fa2f8c6d10eb9d6bae46d33879b669fb8")
+  candidate_sha = "f365f960561363510bad85a16ceb0d94a03050cb")
 build_structural(m, list(resourceType="Observation", id="DEMO-O",
   status="final", code=list(text="Synthetic only"),
   component=list(list(code=list(text="Synthetic component"), valueInteger=1L))))
