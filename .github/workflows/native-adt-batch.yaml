@@ -1,0 +1,40 @@
+name: Bounded native ADT batch (synthetic)
+on:
+  push:
+    branches: ['experiment/bounded-native-adt-batch']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build locked native component and verify original and batch contracts
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path rust/er7/Cargo.toml
+          cargo build --locked --release --manifest-path rust/er7/Cargo.toml --bin fhirbuild-er7
+          runner="$GITHUB_WORKSPACE/rust/er7/target/release/fhirbuild-er7"
+          sha256sum "$runner"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" python3 rust/er7/tests/adt_cli.py "$runner"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" python3 rust/er7/tests/adt_batch_cli.py "$runner"
+          echo "FHIRBUILD_NATIVE_RUNNER=$runner" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install R boundary and exact stable fhirviews
+        run: |
+          set -euo pipefail
+          Rscript -e 'install.packages(c("digest","jsonlite","testthat","xml2","fhirviews")); stopifnot(as.character(packageVersion("fhirviews"))=="0.5.1")'
+          R CMD INSTALL .
+      - name: Installed R single-message and batch parity, hostile frames and throughput offline
+        run: |
+          set -euo pipefail
+          test -x "$FHIRBUILD_NATIVE_RUNNER"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" \
+            FHIRBUILD_NATIVE_RUNNER="$FHIRBUILD_NATIVE_RUNNER" \
+            Rscript -e 'library(fhirbuild); library(testthat); test_dir("tests/testthat",filter="hl7v2",stop_on_failure=TRUE,reporter="summary")'
