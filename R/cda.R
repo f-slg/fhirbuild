@@ -18,6 +18,7 @@ build_cda_archive <- function(document, target = "4.0.1") {
   txt <- tryCatch(rawToChar(document), error = function(e) cda_error("invalid_input"))
   if (is.na(iconv(txt, from = "UTF-8", to = "UTF-8", sub = NA_character_)))
     cda_error("encoding_not_utf8")
+  Encoding(txt) <- "UTF-8"
   # Reject every markup declaration before libxml parses it. This intentionally
   # excludes DTDs, entities, comments and CDATA in this narrow archive contract.
   # No UTF-16/32, alternate encodings, NUL obfuscation or processing instructions.
