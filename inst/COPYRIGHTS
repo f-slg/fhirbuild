@@ -1,0 +1,22 @@
+Original R code, original synthetic fixtures and package documentation:
+Copyright Ronald Fabricio Salas Guerrero, 2026, MIT (see LICENSE).
+
+Derived resource-type names, element/code references and standards metadata
+are attributed to HL7 International. FHIR release specifications are licensed
+under CC0 1.0 as documented for R4 and R5:
+https://hl7.org/fhir/R4/license.html
+https://hl7.org/fhir/R5/license.html
+
+tests/testthat/fixtures/model-expected-r4-r5.csv contains derived type names
+and categories from the fhircore audit of official R4/R5 core models. It is
+not a copy of any official StructureDefinition file, clinical example or
+terminology expansion. No HL7 original package archives, DSTU1 Profile
+bytes, CDA/v3 schemas, third-party terminology distributions, binary code,
+Rust dependency source or real patient data are shipped in this R tarball.
+
+HL7 and FHIR are registered trademarks of Health Level Seven International.
+Their use does not imply endorsement. Product-name permission must be
+independently confirmed with HL7 International before release; this notice
+does not establish permission. The optional separately compiled Rust lab
+has its own dependency licenses, excluded here and subject to a separate
+distribution review.
