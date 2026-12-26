@@ -7,7 +7,7 @@
 scalar synthetic ER7 messages. Each message is at most 1 MiB and the
 aggregate message bytes at most 16 MiB. No MLLP splitting or stream
 inference is performed.}
-\item{runner}{Trusted local Unix executable built from the exact native
+\item{runner}{Trusted local Unix executable or Windows .exe built from the exact native
 component supporting the FBADT-BATCH-V1 framing protocol.}
 \item{runner_sha256}{Required exact lowercase hexadecimal SHA-256 of the
 trusted executable. A bounded private copy is checked once and run once.}
@@ -32,7 +32,9 @@ from clinical identity. Every accepted frame is bound by its exact source
 SHA-256 and verified content; parser rejection codes are redacted and
 whitelisted. No external network, model download, server publication or
 clinical conformance. Output is bounded at 4 MiB per message, 32 MiB total,
-and the subprocess deadline is 60 seconds. The runner must be trusted:
+and the subprocess deadline is 60 seconds. Unix uses shell file-size limits;
+Windows uses optional processx (>= 3.8.6) raw bounded stdout/stderr pipes,
+mandatory hash pin and direct .exe execution. The runner must be trusted:
 a hash pin is not a sandbox or provenance certificate. Use synthetic data
 only; production ADT transport, ACK, governance and clinical validation
 remain out of scope.}
