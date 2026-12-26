@@ -21,8 +21,7 @@ oru_bytes <- function(message) {
   if(is.character(message)&&length(message)==1L&&!is.na(message)&&nzchar(message)){
     if(nchar(message,type="bytes")>65536L)ib("oru_error")("input_limit")
     bytes<-charToRaw(enc2utf8(message))
-  }else if(is.raw(message)&&is.null(attributes(message)))bytes<-message
-  else ib("oru_error")("invalid_input")
+  }else if(is.raw(message)&&is.null(attributes(message)))bytes<-message else ib("oru_error")("invalid_input")
   if(!length(bytes)||length(bytes)>65536L)ib("oru_error")("input_limit")
   bytes
 }
@@ -122,15 +121,13 @@ oru_msgs<-list(oru_fixture("12.50"),oru_fixture("9007199254740993.01"),oru_fixtu
 hwm<-function()as.numeric(sub("^VmHWM:[[:space:]]*([0-9]+)[[:space:]]+kB.*$","\\1",
                             grep("^VmHWM:",readLines("/proc/self/status"),value=TRUE)))
 # One warmup per lane outside measured work; batch is invocation distinct.
-if(lane=="internal"||lane=="single")invisible(one(batch_fixture(123L)))
-else invisible(build_hl7v2_batch(list(batch_fixture(123L)),runner,runner_pin))
+if(lane=="internal"||lane=="single")invisible(one(batch_fixture(123L))) else invisible(build_hl7v2_batch(list(batch_fixture(123L)),runner,runner_pin))
 invisible(gc())
 t0<-proc.time()
 if(lane=="batch"){
   result<-build_hl7v2_batch(msgs,runner,runner_pin)
   adt<-lapply(seq_along(msgs),function(i){
-    if(result$ledger$status[i]=="accepted")normalize(result$records[[i]])
-    else list(accepted=FALSE,code=result$ledger$error_code[i],
+    if(result$ledger$status[i]=="accepted")normalize(result$records[[i]]) else list(accepted=FALSE,code=result$ledger$error_code[i],
               segment=result$ledger$segment[i],field=result$ledger$field[i])
   })
 }else adt<-lapply(msgs,one)
