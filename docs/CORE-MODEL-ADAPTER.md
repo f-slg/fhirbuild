@@ -1,10 +1,10 @@
 # Shared fhircore candidate model adapter (opt-in)
 
-Pinned candidate [f6ba4d1fa2f8c6d10eb9d6bae46d33879b669fb8](https://github.com/f-slg/fhircore/tree/f6ba4d1fa2f8c6d10eb9d6bae46d33879b669fb8), version 0.0.0.9000. Existing standalone R4/R5 experimental construction and stable fhirviews dependency remain unchanged. This candidate path delegates model reading to core_model_open/core_model_elements; reads the central candidate's observed manifest pin table and does not duplicate parser, schema selection or catalog.
+Pinned candidate [f365f960561363510bad85a16ceb0d94a03050cb](https://github.com/f-slg/fhircore/tree/f365f960561363510bad85a16ceb0d94a03050cb), version 0.0.0.9000. Existing standalone R4/R5 experimental construction and stable fhirviews dependency remain unchanged. This candidate path delegates model reading to core_model_open/core_model_elements; reads the central candidate's observed manifest pin table and does not duplicate parser, schema selection or catalog.
 
 ```r
 model <- build_core_model("local/extracted/package", "5.0.0",
-  candidate_sha = "f6ba4d1fa2f8c6d10eb9d6bae46d33879b669fb8")
+  candidate_sha = "f365f960561363510bad85a16ceb0d94a03050cb")
 build_core_catalog(model)
 build_core_elements(model, "Observation")
 ```
