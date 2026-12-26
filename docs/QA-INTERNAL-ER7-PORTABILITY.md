@@ -13,3 +13,16 @@ Initial [CI 52020225266](https://github.com/f-slg/fhirbuild/actions/runs/5202022
 - **Linux R 4.1.3** (job 160844020597): diagnosed libcurl dependencies successfully staged on retry, offline Rust staticlib build reached R C compilation. Old header environment failed with unknown C type name bool at two locations in bridge.c (missing explicit stdbool.h include). The older R complete-attribute fallback was not executed. No Linux minimum-version R-call parity result. Add explicit stdbool.h in a separately authorized next validation round; no claim of older-R compatibility until runtime tests succeed.
 
 No further run or guard relaxation in this round. Earlier [Linux R 4.6.2 internal ADT100/ORU7 parity](https://github.com/f-slg/fhirbuild/actions/runs/52019488424) remains separate evidence, not a cross-platform digest comparison. Do not interpret setup failures as native conversion errors or assume a complete multiplatform ABI. No runtime package changes, artifacts, clinical data or CRAN release.
+
+
+## Follow-up authorized portability round: all three pass
+
+Exact QA source 6ad78f0f4a567eb5414a3137b42e10ef03810fe2, [CI 52022267886](https://github.com/f-slg/fhirbuild/actions/runs/52022267886) **3/3 successful** without another retry. Only two diagnosed changes: explicit standard stdbool.h include for R4.1 C bridge, plus normalized Windows compiler/home canonical paths with strict containment and GNU triplet checks preserved.
+
+| Actual .Call lane | Job | Result |
+|---|---:|---|
+| Linux x86_64 R 4.1.3 | 160849130891 | PASS, older R base attributes fallback exercised; build/test namespace no-egress |
+| Windows x86_64 UCRT R 4.6.2 | 160849131182 | PASS, canonical C:/rtools45 home and C:/rtools45/x86_64-w64-mingw32.static.posix/bin/gcc.exe compiler; Rust x86_64-pc-windows-gnu static archive, GNU Rtools gcc R CMD SHLIB linkage, no MSVC static archive |
+| macOS ARM64 R 4.6.2 | 160849131247 | PASS, aarch64-apple-darwin23, documented R_getAttribCount guard |
+
+All three compiled and loaded the temporary native library and ran the actual R entrypoint, no CLI compiled/invoked: 20 ADT (15 accepted/5 rejected), 3 ORU exact lexical wire positives, 10 malformed negatives, 10 direct ABI refusals, stale/altered source checks and small GC stress. Exact portable digests equal in all three jobs and prior macOS runs: ADT 799f85e91be7e4c60762e3970a1bb93f149ea02d0d36cca37f19cbf0edaa2b04; ORU ef65838a644e242bc4c773c57e811c015c684c8bd8d8e028e5e60e594e460c4d; NEG 2518ee034fb3526eeb4ca5fe8f8d30366d1bd1e10aece212d871d741d47f87ad. Cargo source dependencies staged under exact checksummed lock and builds locked/offline, no user-managed runner; Windows/macOS no OS-level isolation claim. No change to package runtime or stable source, no bulk performance comparison, actual CRAN source packaging, naming/rights or clinical validation claim. A future design may consider optional internal engine only after license/vendor/size, older Rust toolchain, source build and safe fallback reviews. 
