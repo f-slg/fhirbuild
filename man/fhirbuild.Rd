@@ -6,13 +6,22 @@
 \alias{build_resources}
 \alias{build_bundle_json}
 \alias{build_write}
+\alias{build_capabilities}
+\alias{build_fields}
+\alias{build_codes}
+\alias{build_check}
 \title{Construct and inspect linked FHIR R4 resource graphs}
 \description{
 Declare explicit resource mappings from columns and constants, build a graph
 of linked resources locally, and inspect identities and literal references
-before serialization. Resource construction uses the published fhirviews engine.
+before serialization. Resource construction uses the fhirviews engine,
+with capabilities discovered at runtime.
 }
 \usage{
+build_capabilities()
+build_fields(resource, depth = 2, required = FALSE)
+build_codes(resource, field)
+build_check(data, mapping, max_errors = 100)
 build_mapping(resource, fields = character(), constants = list(),
               references = character())
 build_source(data, mapping)
@@ -25,8 +34,11 @@ build_write(graph, path, format = c("ndjson", "collection", "transaction"),
             overwrite = FALSE, base_url = NULL)
 }
 \arguments{
-\item{resource}{One supported FHIR R4 resource type: Patient, Observation,
-Encounter, Condition, Immunization, Specimen or DiagnosticReport.}
+\item{resource}{A resource type reported by \code{build_capabilities()}.}
+\item{depth}{Nesting depth for upstream mapping field metadata.}
+\item{required}{Logical; return only required fields in the upstream report.}
+\item{field}{Upstream target field or object for required-binding code lookup.}
+\item{max_errors}{Maximum number of upstream row-mapping diagnostics.}
 \item{fields}{Named character vector whose names are FHIR JSON target
 paths and whose values are source-column names.}
 \item{constants}{Named list of fixed target values.}
@@ -52,11 +64,23 @@ contacted. Not needed for NDJSON.}
 \item{overwrite}{Logical; refuse an existing file unless explicitly true.}
 }
 \details{
+With fhirviews 0.5.1 the seven supported resource types are reported as
+\code{legacy}. Newer engines exposing resource capability metadata supply
+\code{verified} and \code{general}, which are upstream test-evidence levels,
+not independent clinical validity. \code{build_fields()}, \code{build_codes()}
+and \code{build_check()} delegate to the optional public metadata APIs and
+raise a capability error when unavailable. Bundle, Parameters and Binary are
+not one-resource-per-row constructors.
 The package verifies uniqueness of \code{resourceType/id} across source
 groups and checks simple relative literal references in memory. Reused ids
-across different resource types are permitted. It does not resolve
-identifier-only references, contained resources, URNs, or versioned
-relative references; it does not verify arbitrary absolute URLs.
+across different resource types are permitted. Literal contained fragments
+resolve within the host's scope, with no collisions between hosts. The
+reference report provides context and resolved key. URI-valued fields do not
+become graph links. It does not resolve identifier-only, URN, canonical or
+versioned relative references; arbitrary absolute URLs are not verified.
+The pinned development fhirviews 0.7 candidate reports 143 types, 19 verified
+and 124 general. The package remains installable with the published dependency.
+No FHIR R6 or HL7 v2 input conversion is provided in this version.
 The graph is not a comprehensive FHIR validator. The dependency checks
 structural mappings; profile invariants and terminology need an external
 validator configured for the receiving environment.
@@ -70,6 +94,9 @@ lexemes where supplied as text. Logical ids and resource bodies may carry
 sensitive data; manifests and files should be protected accordingly.
 }
 \value{
+\code{build_capabilities()} returns the supported resource, evidence level,
+engine version and metadata API; \code{build_fields()}, \code{build_codes()}
+and \code{build_check()} return upstream metadata or diagnostic data frames.
 \code{build_mapping()} returns a mapping object; \code{build_source()}
 returns a source object; \code{build_graph()} returns a graph;
 \code{build_manifest()} returns a list of resource and reference tables;

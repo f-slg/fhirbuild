@@ -48,7 +48,7 @@ test_that("construction preserves identities, reference resolution and decimal s
 })
 
 test_that("mapping and source errors are rejected", {
-  expect_error(build_mapping("MedicationRequest", c(id = "id")),
+  expect_error(build_mapping("Bundle", c(id = "id")),
                class = "fhirbuild_mapping_error")
   expect_error(build_mapping("Patient", c(id = "pid", id = "other")),
                class = "fhirbuild_mapping_error")

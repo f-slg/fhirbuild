@@ -1,0 +1,45 @@
+name: fhirviews-candidate
+on:
+  pull_request:
+    branches: [main]
+    paths: ['R/**', 'man/**', 'tests/**', 'DESCRIPTION', 'NAMESPACE', '.github/workflows/fhirviews-candidate.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fhirviews-0-7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FHIRBUILD_EXPECT_CANDIDATE: 'true'
+      FHIRBUILD_CANDIDATE_SHA: '672ada20e29a878cd34ea05a5efcc4d6674c1f09'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck, any::remotes
+          needs: check
+          cache: 'false'
+      - name: Install pinned upstream candidate and verify origin
+        shell: Rscript {0}
+        run: |
+          sha <- Sys.getenv("FHIRBUILD_CANDIDATE_SHA")
+          remotes::install_github("f-slg/fhirviews", ref = sha,
+            dependencies = FALSE, upgrade = "never",
+            build_vignettes = FALSE, force = TRUE)
+          installed <- utils::packageDescription("fhirviews")
+          stopifnot(identical(installed$RemoteSha, sha))
+          report <- fhirviews::fhir_mapping_resources()
+          stopifnot(nrow(report) == 143L,
+            sum(report$level == "verified") == 19L,
+            sum(report$level == "general") == 124L)
+      - name: Check package against candidate
+        shell: Rscript {0}
+        run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")

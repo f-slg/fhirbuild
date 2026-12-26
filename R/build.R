@@ -16,16 +16,10 @@ is_named_unique <- function(x) {
     all(nzchar(nm)) && !anyDuplicated(nm))
 }
 
-supported_types <- c("Patient", "Observation", "Encounter", "Condition",
-                     "Immunization", "Specimen", "DiagnosticReport")
-
 #' Declare an explicit R4 mapping.
 build_mapping <- function(resource, fields = character(), constants = list(),
                           references = character()) {
-  if (!is_scalar_text(resource) || !resource %in% supported_types) {
-    fail("Resource type is outside the seven-type baseline.",
-         "fhirbuild_mapping_error")
-  }
+  assert_resource(resource)
   if (!is.character(fields) || anyNA(fields) ||
       any(!nzchar(fields)) || !is_named_unique(fields)) {
     fail("fields must be uniquely named source-column strings.",
@@ -67,12 +61,28 @@ build_source <- function(data, mapping) {
 
 empty_references <- function() {
   data.frame(source = character(), path = character(), target = character(),
-             resolution = character(), stringsAsFactors = FALSE)
+             resolution = character(), context = character(),
+             resolved_key = character(), stringsAsFactors = FALSE)
 }
 
-# Collect literal references; identifier-only and display-only References
-# cannot be graph-resolved and remain the responsibility of profile validation.
-walk_references <- function(object, source, path = "") {
+# These are URI-valued fields, not Reference.reference in R4. Expression's
+# required language distinguishes an Expression from a Reference object.
+# Upstream mapping validation remains responsible for URI lexemes and types.
+is_reference_literal <- function(resource_type, path, object) {
+  normalized <- gsub("\\[[0-9]+\\]", "", path)
+  if (identical(resource_type, "DetectedIssue") &&
+      identical(normalized, "reference")) return(FALSE)
+  if (identical(resource_type, "Immunization") &&
+      identical(normalized, "education.reference")) return(FALSE)
+  if (is_scalar_text(object[["language"]])) return(FALSE)
+  TRUE
+}
+
+# Each contained resource is scanned independently with its actual resource type
+# and the host's shared namespace. Identifier/display-only References, URI and
+# canonical fields do not acquire graph target semantics here.
+walk_references <- function(object, source, resource_type,
+                            context = source, prefix = "", path = "") {
   if (!is.list(object)) return(empty_references())
   nms <- names(object)
   out <- list()
@@ -83,33 +93,40 @@ walk_references <- function(object, source, path = "") {
       paste0(path, ".", name)
     } else name
     value <- object[[i]]
-    if (named && identical(name, "reference") && !is.list(value)) {
+    if (!nzchar(path) && identical(name, "contained")) next
+    if (named && identical(name, "reference") && !is.list(value) &&
+        is_reference_literal(resource_type, current, object)) {
+      display_path <- paste0(prefix, current)
       if (!is_scalar_text(value)) {
-        fail(paste0("Invalid literal reference at ", current, "."),
-             "fhirbuild_reference_error", source = source, path = current)
+        fail(paste0("Invalid literal reference at ", display_path, "."),
+             "fhirbuild_reference_error", source = source, path = display_path)
       }
       out[[length(out) + 1L]] <- data.frame(
-        source = source, path = current, target = value,
-        resolution = "", stringsAsFactors = FALSE)
+        source = source, path = display_path, target = value,
+        resolution = "", context = context, resolved_key = NA_character_,
+        stringsAsFactors = FALSE)
     } else if (is.list(value)) {
-      found <- walk_references(value, source, current)
+      found <- walk_references(value, source, resource_type, context,
+                               prefix, current)
       if (nrow(found)) out[[length(out) + 1L]] <- found
     }
   }
   if (length(out)) do.call(rbind, out) else empty_references()
 }
 
-resource_keys <- function(resources) {
-  keys <- vapply(resources, function(r) {
-    type <- r[["resourceType"]]
-    id <- r[["id"]]
-    if (!is_scalar_text(type) || !type %in% supported_types ||
-        !is_scalar_text(id) || !grepl("^[A-Za-z0-9.-]{1,64}$", id)) {
-      fail("Every resource needs a supported R4 type and a valid logical id.",
-           "fhirbuild_identity_error")
-    }
-    paste(type, id, sep = "/")
-  }, character(1))
+resource_key <- function(r, types) {
+  type <- r[["resourceType"]]
+  id <- r[["id"]]
+  if (!is_scalar_text(type) || !type %in% types ||
+      !is_scalar_text(id) || !grepl("^[A-Za-z0-9.-]{1,64}$", id)) {
+    fail("Every resource needs a supported R4 type and a valid logical id.",
+         "fhirbuild_identity_error")
+  }
+  paste(type, id, sep = "/")
+}
+
+resource_keys <- function(resources, types) {
+  keys <- vapply(resources, resource_key, character(1), types = types)
   if (anyDuplicated(keys)) {
     repeated <- unique(keys[duplicated(keys)])
     fail(paste0("Duplicate resource identities: ",
@@ -119,33 +136,74 @@ resource_keys <- function(resources) {
   keys
 }
 
+inspect_resource <- function(resource, key, types, key_index, policy) {
+  contained <- resource[["contained"]]
+  local_ids <- if (length(contained)) {
+    vapply(contained, function(child) {
+      resource_key(child, types)
+      if (length(child[["contained"]])) {
+        fail("Nested contained resources are not supported in an R4 graph.",
+             "fhirbuild_reference_error", source = key)
+      }
+      child[["id"]]
+    }, character(1))
+  } else character()
+  if (anyDuplicated(local_ids)) {
+    fail("Contained ids must be unique within their host resource.",
+         "fhirbuild_identity_error", source = key)
+  }
+  refs <- walk_references(resource, key, resource[["resourceType"]])
+  for (i in seq_along(contained)) {
+    child <- contained[[i]]
+    refs <- rbind(refs, walk_references(
+      child, key, child[["resourceType"]],
+      context = paste0(key, "#", local_ids[[i]]),
+      prefix = paste0("contained[", i - 1L, "].")))
+  }
+  if (!nrow(refs)) return(refs)
+
+  relative <- grepl("^[A-Z][A-Za-z0-9]*/[A-Za-z0-9.-]{1,64}$", refs$target)
+  absolute <- grepl("^https?://[^[:space:]]+$", refs$target)
+  local <- vapply(refs$target, exists, logical(1),
+                  envir = key_index, inherits = FALSE)
+  fragment <- grepl("^#[A-Za-z0-9.-]{1,64}$", refs$target)
+  fragment_local <- fragment & substring(refs$target, 2L) %in% local_ids
+  containing <- refs$target == "#" & refs$context != key
+  refs$resolution <- ifelse(local, "local", ifelse(fragment_local, "contained",
+    ifelse(containing, "containing", ifelse(relative, "missing",
+      ifelse(absolute, "external", "unsupported")))))
+  refs$resolved_key[local] <- refs$target[local]
+  if (any(fragment_local)) {
+    refs$resolved_key[fragment_local] <- paste0(key, refs$target[fragment_local])
+  }
+  refs$resolved_key[containing] <- key
+  # A fragment cannot be external to its host. Never permit unresolved local
+  # fragments, unsupported relative history targets, or arbitrary URN schemes.
+  bad <- refs$resolution == "unsupported" |
+    (refs$resolution %in% c("missing", "external") & policy == "closed")
+  if (any(bad)) {
+    fail(paste0("Graph has ", sum(bad),
+                " unresolved or unsupported literal reference(s)."),
+         "fhirbuild_reference_error", references = refs[bad, , drop = FALSE])
+  }
+  refs
+}
+
 inspect_graph <- function(resources, policy) {
-  keys <- resource_keys(resources)
+  capabilities <- build_capabilities()
+  types <- capabilities$resource
+  keys <- resource_keys(resources, types)
+  # Build one hash index for the whole graph, avoiding repeated scans per row.
+  key_index <- new.env(hash = TRUE, parent = emptyenv())
+  for (key in keys) assign(key, TRUE, envir = key_index)
   refs <- if (length(resources)) {
     do.call(rbind, lapply(seq_along(resources), function(i) {
-      walk_references(resources[[i]], keys[[i]])
+      inspect_resource(resources[[i]], keys[[i]], types, key_index, policy)
     }))
   } else empty_references()
   row.names(refs) <- NULL
-  if (nrow(refs)) {
-    internal <- refs$target %in% keys
-    relative <- grepl("^[A-Z][A-Za-z0-9]*/[A-Za-z0-9.-]{1,64}$",
-                     refs$target)
-    # Versioned, contained, and URN references are not resolved by this MVP.
-    # Only explicit absolute HTTP(S) or simple relative targets can be
-    # deferred to an external environment.
-    external_url <- grepl("^https?://[^[:space:]]+$", refs$target)
-    malformed <- !(relative | external_url)
-    refs$resolution <- ifelse(internal, "local", ifelse(
-      relative, "missing", ifelse(external_url, "external", "unsupported")))
-    bad <- malformed | (!internal & policy == "closed")
-    if (any(bad)) {
-      fail(paste0("Graph has ", sum(bad),
-                  " unresolved or unsupported literal reference(s)."),
-           "fhirbuild_reference_error", references = refs[bad, , drop = FALSE])
-    }
-  }
-  list(keys = keys, references = refs)
+  levels <- capabilities$level[match(sub("/.*$", "", keys), types)]
+  list(keys = keys, references = refs, levels = levels)
 }
 
 #' Build a write-free, linked set of resources.
@@ -167,7 +225,7 @@ build_graph <- function(sources, reference_policy = c("closed", "allow_external"
   info <- inspect_graph(resources, reference_policy)
   manifest <- data.frame(key = info$keys,
                          source = as.character(rep(names(sources), lengths(chunks))),
-                         stringsAsFactors = FALSE)
+                         level = info$levels, stringsAsFactors = FALSE)
   structure(list(resources = resources, manifest = manifest,
                  references = info$references,
                  reference_policy = reference_policy),

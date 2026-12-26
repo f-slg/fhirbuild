@@ -8,7 +8,7 @@ their graph, and produce reproducible local interchange artifacts.**
 
 [Español](README.es.md) · [Roadmap](ROADMAP.md)
 
-> Development baseline (0.1.0.9000). Not a clinical production system, a
+> Compatibility candidate (0.1.0.9001, unmerged). Not a clinical production system, a
 > certified FHIR validator, or a package published on CRAN. The baseline
 > is deliberately limited to capabilities that can be verified.
 > No automatic uploads or server writes.
@@ -27,7 +27,8 @@ A SQL on FHIR view is a projection. It may discard information and is not a
 reversible resource mapping. fhirbuild declares the construction mapping
 separately. It uses the public constructor from fhirviews (CRAN 0.5.1 or
 later); there is no duplicated FHIRPath engine or schema validator and no
-dependency on an unreleased branch.
+hard dependency on an unreleased branch. Constructor capabilities are discovered
+at runtime, and old installations retain their original seven-type contract.
 
 ```mermaid
 flowchart LR
@@ -85,8 +86,11 @@ The graph validates duplicate type/id identities and literal references
 across tables. Input order is retained. Use
 `reference_policy = "allow_external"` only when missing local or absolute
 HTTP(S) targets are intentional; no external target is contacted.
-Reference identifiers, contained/URN/versioned references, and clinical
-invariants are outside this initial graph resolver.
+Local contained fragments are resolved within each host resource when the
+upstream constructor supports them. Identifier-only, URN and versioned
+relative references, canonical references and clinical invariants are outside
+the graph resolver. The report distinguishes `local`, `contained`, `containing`,
+`missing` and `external`. No clinical data is sent.
 
 For an explicitly reviewed offline transaction preview:
 
@@ -104,11 +108,46 @@ server. Validate against the receiving server's profiles and authorization
 rules, review the destination and write plan, and use a separate, authorized
 deployment workflow.
 
+## Discover constructor coverage
+
+```r
+capabilities <- build_capabilities()
+table(capabilities$level)
+# On a candidate with mapping metadata:
+# build_fields("Flag", required = TRUE)
+# build_codes("Flag", "status")
+# build_check(data, mapping)
+```
+
+Install the exact upstream candidate in a separate development R library only
+if testing the experimental 143-type contract. This is not a CRAN release.
+
+```r
+remotes::install_github("f-slg/fhirviews",
+  ref = "672ada20e29a878cd34ea05a5efcc4d6674c1f09")
+remotes::install_github("f-slg/fhirbuild", ref = "compat/fhirviews-0.7")
+```
+
+The candidate CI lane pins that SHA and requires the expected counts before
+running R CMD check. It uses one Linux runner, no package cache or uploaded
+artifacts. Stable CI does not install the candidate.
+
+The planned native HL7 v2 input layer and independent R4/R6 mapping path are
+described in [ADR-001](docs/ADR-001-hl7v2-r4-r6.md); they are not implemented.
+
 ## Scope and verification
 
-- Current baseline: Patient, Observation, Encounter, Condition, Immunization,
-  Specimen and DiagnosticReport, matching the pinned published API contract.
-- Graph identity and simple literal relative references; no network access.
+- Published fhirviews 0.5.1 fallback: seven types (marked `legacy`).
+- The pinned 0.7 development candidate, [PR #49](https://github.com/f-slg/fhirviews/pull/49),
+  reports **143 R4 types**: **19 `verified`** (upstream SQL example and HAPI validation)
+  and **124 `general`** (upstream structural checks and example rebuilding when available).
+  Bundle, Parameters and Binary are not row constructors. These levels are upstream evidence,
+  not a claim that fhirbuild or any profile is independently clinically validated.
+- Tests for declaring mappings across the reported catalog, selected verified/general
+  resource construction (MedicationRequest and Flag), rejection cases, and scoped contained
+  links; results require the dedicated pinned upstream CI run.
+- Graph identity, relative literal references and host-scoped contained fragments;
+  no network access.
 - Local files and collection/transaction JSON previews preserving original
   decimal representations when available.
 - Unit tests cover mapping, cross-source duplication, missing targets, empty
