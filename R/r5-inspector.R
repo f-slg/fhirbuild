@@ -118,9 +118,11 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
   catalog <- build_core_catalog(model)
   type <- NA_character_
   datatype_fingerprints <- stats::setNames(character(), character())
+  historical_profile_fingerprints <- stats::setNames(character(), character())
   registered <- c("Identifier", "HumanName", "Coding", "CodeableConcept",
                   "Quantity", "Reference", "Period", "Address", "Attachment")
   if (advanced) {
+    if (generic && historical) registered <- c(registered,"ElementDefinition")
     if (version %in% c("4.3.0","5.0.0","6.0.0-snapshot1"))
       registered <- c(registered,"CodeableReference")
     if (version != "1.0.2") registered <- c(registered,"TriggerDefinition")
@@ -139,6 +141,7 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
          datatype_mode = datatypes, advanced_mode = advanced,
          integer_decimal_mode = integer_decimal,
          datatype_fingerprints = datatype_fingerprints,
+         historical_profile_fingerprints = historical_profile_fingerprints,
          scope = if (generic) paste(version,"base structural subset only; not clinical or FHIR conformance") else
            "R5 base structural subset only; not clinical or FHIR conformance",
          diagnostics = data.frame(path = path, code = code, status = status,
@@ -287,6 +290,33 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
     }
     invisible(TRUE)
   }
+  # DSTU2 Money is a constrained Quantity, not a modern Money datatype.
+  # This single explicit profile rule is grounded in the exact official
+  # Money profile observed in the imported package. Re-fingerprint through
+  # the shared core's bounded manifest reader before evaluating it. No
+  # arbitrary profile fallback, and no decimal lexical precision promise.
+  check_legacy_money <- function(one, diagnostic) {
+    if (!advanced || !integer_decimal)
+      reject("unsupported","legacy_money_exact_integer_opt_in_required",diagnostic,"Quantity")
+    if (!length(historical_profile_fingerprints)) {
+      profile <- "sha256:a779716fd02cf4a1e1ccabcac4b97eeebebafd3dc7d6ed40c72d712baa86e40c"
+      manifest <- fhircore::core_model_manifest(model$handle$directory)
+      i <- match("StructureDefinition-Money.json",manifest$files$file)
+      if (!identical(manifest$fingerprint,pin) || is.na(i) ||
+          !identical(manifest$files$fingerprint[[i]],profile))
+        model_error("legacy_money_profile_pin_mismatch")
+      historical_profile_fingerprints[["DSTU2-Money"]] <<- profile
+    }
+    # Exact nonnegative R integer + selected synthetic ISO currency subset.
+    # Satisfies the explicit mny-1 and qty-3 conditions for this subset.
+    # No arbitrary currency terminology validation and no unit/comparator.
+    if (!.r5_plain_object(one) || any(!names(one) %in% c("value","system","code")) ||
+        !exact_decimal(one[["value"]]) ||
+        !identical(one[["system"]],"urn:iso:std:iso:4217") ||
+        !identical(one[["code"]],"USD"))
+      reject("unsupported","legacy_money_usd_integer_subset_required",diagnostic,"Quantity")
+    invisible(TRUE)
+  }
   walk <- function(obj, schema, parent, diagnostic, depth, datatype = NULL,
                    outer_targets = character()) {
     tick(diagnostic, obj, depth)
@@ -344,6 +374,13 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
       selected <- candidates[[1L]]$selected
       path <- paste0(diagnostic, ".", keys[[i]])
       schema_path <- d$path[[i]]
+      if (identical(datatype,"ElementDefinition") &&
+          (!generic || !historical || !identical(key,"path")))
+        reject("unsupported","historical_element_definition_path_only",path,datatype)
+      if (identical(datatype,"ElementDefinition") &&
+          (!.r5_text(obj[[key]]) ||
+           !grepl("^[A-Z][A-Za-z0-9]{0,63}([.][a-z][A-Za-z0-9]{0,63}){0,7}$",obj[[key]])))
+        reject("unsupported","historical_element_definition_path_subset",path,datatype)
       if (identical(datatype, "Attachment") && !key %in%
           c("id","contentType","language","title","creation"))
         reject("unsupported", "attachment_payload_not_evaluated", path, datatype)
@@ -369,7 +406,23 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
           any(vapply(selected_details,function(z)
             length(z$aggregation)>0L || length(z$versioning)>0L,logical(1))))
         reject("unsupported","type_aggregation_or_versioning_not_evaluated",path,chosen)
-      if (generic && identical(version,"1.0.2") && identical(chosen,"Reference")) {
+      legacy_money <- generic && identical(version,"1.0.2") &&
+        identical(type,"PaymentReconciliation") && identical(schema_path,"PaymentReconciliation.total") &&
+        identical(chosen,"Quantity") && length(selected)==1L &&
+        identical(unlist(profiles,use.names=FALSE),"http://hl7.org/fhir/StructureDefinition/Money") &&
+        !any(lengths(targets_by_entry)>0L)
+      legacy_linkage <- generic && identical(version,"3.0.2") &&
+        identical(type,"Linkage") && identical(schema_path,"Linkage.item.resource") &&
+        identical(chosen,"Reference") && length(selected)==1L &&
+        !any(lengths(profiles)>0L) && !any(lengths(targets_by_entry)>0L)
+      if (legacy_money) {
+        targets <- character()
+      } else if (legacy_linkage) {
+        # Exact STU3 Linkage.item.resource declares an unqualified Reference.
+        # Permit only known concrete local synthetic reference syntax; no
+        # resource equality/identity inference and no other untyped fields.
+        targets <- "http://hl7.org/fhir/StructureDefinition/Resource"
+      } else if (generic && identical(version,"1.0.2") && identical(chosen,"Reference")) {
         # DSTU2 type.profile refers to allowed target. Every individual
         # profile vector must contain exactly one base target. Multiple
         # profiles within one entry are conjunctive, not a simple union.
@@ -411,6 +464,11 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
           if (!exact_decimal(one))
             reject("unsupported", "exact_nonnegative_r_integer_required", path, datatype)
         } else if (datatypes && chosen %in% registered) {
+          if (legacy_money) check_legacy_money(one,path)
+          if (identical(chosen,"ElementDefinition") &&
+              (!generic || !historical || !advanced || !identical(type,"DataElement") ||
+               !identical(schema_path,"DataElement.element")))
+            reject("unsupported","historical_element_definition_scope",path,chosen)
           if (identical(chosen, "Reference")) {
             # CodeableReference field-level targetProfile applies to its
             # reference member. Both outer and inner admissibility must hold.
@@ -439,6 +497,17 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
   }
   tryCatch({
     walk(resource[setdiff(names(resource), "resourceType")], el, type, type, 0L)
+    if (generic && identical(version,"3.0.2") && identical(type,"Linkage")) {
+      # Explicit single invariant/cardinality supplement and selected syntax
+      # for this historical fixture only; no inferred identities or linkage.
+      items <- resource[["item"]]
+      if (length(items)<2L) reject("rejected","legacy_linkage_two_items_required","Linkage.item")
+      roles <- vapply(items,function(x) x[["type"]],character(1))
+      if (any(!roles %in% c("source","alternate","historical")))
+        reject("rejected","legacy_linkage_role_subset","Linkage.item.type")
+      refs <- vapply(items,function(x) x[["resource"]][["reference"]],character(1))
+      if (anyDuplicated(refs)) reject("unsupported","legacy_linkage_distinct_refs_required","Linkage.item.resource")
+    }
     output("supported_subset", "structural_subset_checked", type, checked,
            snapshot, resource, required_fields)
   }, fhirbuild_r5_inspection_error = function(e)
