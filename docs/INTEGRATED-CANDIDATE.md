@@ -28,3 +28,14 @@ All 24 imported feature files matched the source Git blob SHA at integration; co
 - R6 snapshot is experimental and explicitly pinned; unsupported future releases reject.
 
 The central comparison API `fhircore::core_model_diff()` is available from the pinned candidate independently; this package does not infer semantic mapping from differences. See feature-specific docs. Remaining gates include complete nested construction/terminology/profile/clinical validation, reference resolution across actual datasets, production identity, transport/ACK, privacy/security review, operational governance, and dependency restoration/audit. No real data.
+
+## Integrated CI evidence
+
+Tested exact integrated code commit `aaf806d2fed32e33661aeb9c75aa7b5ccb1df7a3`: [integrated CI run 51978471315](https://github.com/f-slg/fhirbuild/actions/runs/51978471315), both jobs succeeded on Linux R release. Both used exact central core 05c2a73b8d82678a2fbaabf9ca66baee63d4e351, locked native Cargo build, exact R4/R5 archives and exact DSTU1 Profile SHA. Native CLI 16 contract cases and tokenizer tests passed in each lane.
+
+| Lane | Installed R assertions passed | Failed | Warnings | Intentional skips | R CMD check |
+|---|---:|---:|---:|---:|---|
+| CRAN fhirviews 0.5.1 + R4 core | 4,090 | 0 | 0 | 6 | 0 errors / 0 warnings / 0 notes |
+| fhirviews candidate 672ada2 + R5 core | 4,361 | 0 | 0 | 1 | 0 errors / 0 warnings / 0 notes |
+
+8,451 assertion executions across lanes (overlapping suites, not unique cases). Stable skips five candidate-specific tests; both lanes intentionally skip the separate additional-release structural suite, exercised previously in experimental CI. No clinical/profile validation involved. This run does not refresh earlier benchmark throughput, additional-release execution timings, or Windows/macOS native support. Historical source docs in this branch remain byte-identical imports; where they describe an earlier parser-only milestone, current integrated status here and R-HL7V2-API.md supersede it. The tokenizer logic remains dependency-free; the native CLI now uses locked SHA-256 dependencies and the R wrapper, while a native R binding remains unimplemented.
