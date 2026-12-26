@@ -4,7 +4,7 @@ Same central fhircore exact candidate f365f960561363510bad85a16ceb0d94a03050cb. 
 
 | Exact release | Structural subset fixtures | Distinct tested gates |
 |---|---|---|
-| DSTU1 0.0.82 | None; observed legacy inventory only | No official StructureDefinition construction |
+| DSTU1 0.0.82 | No constructor; separate restricted historical Patient inspector | Original pinned Profile, not StructureDefinition; legacy primitives only |
 | DSTU2 1.0.2 | Patient, Observation | comments string; no valueBoolean; corrected not permitted in original status set; known Attachment explicitly unsupported |
 | STU3 3.0.2 | Patient, Observation | comment singular; boolean choice, no integer choice; corrected status |
 | R4 4.0.1 | Patient, Observation, Encounter, Immunization, Organization, DiagnosticReport | Existing verified limited nested structural subset |
