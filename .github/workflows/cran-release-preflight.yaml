@@ -27,6 +27,12 @@ jobs:
         with:
           r-version: ${{ matrix.r }}
           use-public-rspm: true
+      - uses: r-lib/actions/setup-pandoc@v2
+      - name: Install devel source compilation prerequisites
+        if: matrix.r == 'devel'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libnode-dev libuv1-dev
       - name: Stage exact unpublished optional dependency and published baseline
         run: |
           set -euo pipefail
