@@ -25,8 +25,9 @@ core_multirelease_candidate <- "970ca940f6e3b1ba58de8722de98bbb8967b83da"
 # Its package has version 0.1.0, unlike the prior 0.0.0.9000 candidate pins.
 core_release_integrated_candidate <- "af19c2e66c9910ada47d05b273dc464cea5b518f"
 core_terminology_candidate <- "445b4055b0412a659acb28b5ea611d4a5f8111d2"
+core_public_r4_terminology_candidate <- "429a67d2ad7d8d9bf42ba85bcd0937fdb763a607"
 core_multirelease_pins <- c(core_multirelease_candidate,core_release_integrated_candidate,
-                           core_terminology_candidate)
+                           core_terminology_candidate,core_public_r4_terminology_candidate)
 
 assert_core_candidate <- function(candidate_sha) {
   if (!is_scalar_text(candidate_sha) || !candidate_sha %in% c(core_model_candidate,core_datatype_candidate,core_multirelease_pins))
@@ -34,7 +35,7 @@ assert_core_candidate <- function(candidate_sha) {
   if (!requireNamespace("fhircore", quietly = TRUE))
     model_error("core_candidate_unavailable")
   expected_version <- if (identical(candidate_sha,core_release_integrated_candidate))
-    "0.1.0" else if (identical(candidate_sha,core_terminology_candidate))
+    "0.1.0" else if (candidate_sha %in% c(core_terminology_candidate,core_public_r4_terminology_candidate))
       "0.1.0.9000" else "0.0.0.9000"
   if (!identical(as.character(utils::packageVersion("fhircore")),expected_version))
     model_error("core_candidate_version_mismatch")
@@ -44,7 +45,7 @@ assert_core_candidate <- function(candidate_sha) {
              getNamespaceExports("fhircore")))
       model_error("core_datatype_api_mismatch")
   }
-  if (identical(candidate_sha,core_terminology_candidate)) {
+  if (candidate_sha %in% c(core_terminology_candidate,core_public_r4_terminology_candidate)) {
     required <- c(core_release_exports,"core_model_datatypes","core_model_datatype_elements",
       "core_terminology_open","core_terminology_manifest","core_terminology_lookup",
       "core_terminology_member","core_terminology_map")
@@ -55,6 +56,11 @@ assert_core_candidate <- function(candidate_sha) {
              names(formals(fhircore::core_model_elements))))
       model_error("core_terminology_candidate_api_mismatch")
   }
+  if (identical(candidate_sha,core_public_r4_terminology_candidate) &&
+      (!"core_terminology_r4_spec" %in% getNamespaceExports("fhircore") ||
+       !all(c("archive","systems","value_sets","version_bindings") %in%
+         names(formals(fhircore::core_terminology_r4_spec)))))
+    model_error("core_public_r4_terminology_candidate_api_mismatch")
   desc <- utils::packageDescription("fhircore")
   # Remote installation may record a git hash; if it does, check it.
   # Source installs do not attest git provenance; the caller must verify

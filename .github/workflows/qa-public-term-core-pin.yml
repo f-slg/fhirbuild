@@ -1,0 +1,65 @@
+name: Explicit public R4 terminology core candidate gate
+on:
+  push:
+    branches: [candidate/public-r4-terminology-core-pin]
+    paths: ['R/core-adapter.R','tools/qa-public-term-core-pin.R','.github/workflows/qa-public-term-core-pin.yml']
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Stage exact candidate dependencies and prior core library
+        env:
+          GITHUB_PAT: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/core"
+          git -C "$RUNNER_TEMP/core" fetch --depth=1 https://github.com/f-slg/fhircore.git 429a67d2ad7d8d9bf42ba85bcd0937fdb763a607
+          git -C "$RUNNER_TEMP/core" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/core" rev-parse HEAD)" = 429a67d2ad7d8d9bf42ba85bcd0937fdb763a607
+          Rscript -e 'install.packages(c("remotes","digest","xml2","jsonlite","cli","httr2","rlang","V8"),dependencies=NA)'
+          Rscript -e 'remotes::install_github("f-slg/fhirviews@8c5f4805699398f66080965fe4de7cf87510d8de",dependencies=NA,upgrade="never"); remotes::install_github("f-slg/fhircore@429a67d2ad7d8d9bf42ba85bcd0937fdb763a607",dependencies=NA,upgrade="never"); old<-file.path(Sys.getenv("RUNNER_TEMP"),"oldcore");dir.create(old);remotes::install_github("f-slg/fhircore@445b4055b0412a659acb28b5ea611d4a5f8111d2",lib=old,dependencies=NA,upgrade="never")'
+          R CMD build --no-build-vignettes .
+          R CMD INSTALL fhirbuild_0.3.0.9000.tar.gz
+      - name: Stage exact local public R4/R5 archives
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["RUNNER_TEMP"])/"core"
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              locks={r["version"]:r for r in csv.DictReader(f)}
+          for version,label in [("4.0.1","R4"),("5.0.0","R5")]:
+              root=pathlib.Path(os.environ["RUNNER_TEMP"])/("phase2-model-"+label)
+              root.mkdir()
+              archive=root/"source.tgz"; output=root/"package"; output.mkdir()
+              subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{PACKAGES[version]}/{version}","-o",str(archive)],check=True)
+              with archive.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==locks[version]["archive_sha256"]
+              extract_selected(archive,output)
+              if version=="4.0.1":
+                  with open(os.environ["GITHUB_ENV"],"a") as f:f.write(f"QA_R4_ARCHIVE={archive}\n")
+              else: archive.unlink()
+              with open(os.environ["GITHUB_ENV"],"a") as f:
+                  f.write(f"QA_{label}_PATH={output}\n")
+          PY
+      - name: Exact old/new gate regression, no native build and no egress
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          gid="$(id -g)"
+          host="$(readlink /proc/self/ns/net)"
+          for pin in 429a67d2ad7d8d9bf42ba85bcd0937fdb763a607 445b4055b0412a659acb28b5ea611d4a5f8111d2; do
+            lib="$R_LIBS_USER"
+            if [[ "$pin" == 445b4055b0412a659acb28b5ea611d4a5f8111d2 ]]; then lib="$RUNNER_TEMP/oldcore:$lib"; fi
+            sudo unshare --net -- setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs -- env -i PATH="$PATH" HOME="$HOME" TZ=UTC LANG=C.UTF-8 R_LIBS_USER="$lib" HOST_NS="$host" QA_CORE_PIN="$pin" QA_R4_PATH="$QA_R4_PATH" QA_R5_PATH="$QA_R5_PATH" QA_R4_ARCHIVE="$QA_R4_ARCHIVE" bash -ec 'test "$(readlink /proc/self/ns/net)" != "$HOST_NS"; test -z "$(ip -o route show)"; Rscript --vanilla tools/qa-public-term-core-pin.R'
+          done
