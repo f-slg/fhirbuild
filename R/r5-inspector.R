@@ -105,9 +105,9 @@ build_release_inspect <- function(model, resource, preview = FALSE, datatypes = 
   historical <- version %in% c("1.0.2","3.0.2")
   # Reuse existing exact package/commit gates and the recorded model lock.
   assert_core_candidate(model$candidate_sha)
-  if (generic && !identical(model$candidate_sha, core_multirelease_candidate))
+  if (generic && !model$candidate_sha %in% core_multirelease_pins)
     model_error("core_multirelease_pin_required")
-  if (datatypes && (!model$candidate_sha %in% c(core_datatype_candidate,core_multirelease_candidate) ||
+  if (datatypes && (!model$candidate_sha %in% c(core_datatype_candidate,core_multirelease_pins) ||
       !all(c("core_model_datatypes", "core_model_datatype_elements") %in%
            getNamespaceExports("fhircore")))) model_error("core_datatype_pin_required")
   locks <- utils::read.csv(system.file("extdata", "model-observed-packages.csv",
