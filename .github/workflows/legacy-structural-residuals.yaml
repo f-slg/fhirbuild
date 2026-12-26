@@ -1,10 +1,14 @@
-name: Inspect exact historical residual definitions
+name: Exact historical residual structural probes (synthetic)
 on:
   push:
     branches: ['experiment/legacy-structural-residuals']
+    paths: ['R/r5-inspector.R','tests/testthat/test-modern-release-inspector.R','.github/workflows/legacy-structural-residuals.yaml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: legacy-structural-residuals-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   inspect:
     runs-on: ubuntu-latest
@@ -59,35 +63,14 @@ jobs:
               if version=="5.0.0":
                   f.write(f"FHIRBUILD_R5_INSPECTION_DIRECTORY={dest}\n")
           PY
-      - name: Inspect only exact pinned legacy datatype and constrained fields
+      - name: Exercise exact edition synthetic fixtures and all resource probes offline
         run: |
-          Rscript - <<'RS'
-          library(fhirbuild)
-          library(fhircore)
-          v <- Sys.getenv("FHIRBUILD_MODERN_VERSION")
-          dir <- Sys.getenv("FHIRBUILD_MODERN_DIRECTORY")
-          model <- build_core_model(dir,v,Sys.getenv("FHIRBUILD_CORE_SHA"))
-          fields <- function(x) print(x[,c("path","min","max","type_codes","type_profiles","target_profiles","content_reference","legacy_name_reference")],row.names=FALSE)
-          ed <- core_model_datatype_elements(model$handle,"ElementDefinition")
-          cat("ED fingerprint",ed$fingerprint,"classification",ed$classification,"\n")
-          fields(ed$elements[grepl("^ElementDefinition\\.[^.]+$",ed$elements$path),])
-          target_type <- if(v=="1.0.2") "PaymentReconciliation" else "Linkage"
-          path <- if(v=="1.0.2") "PaymentReconciliation.total" else "Linkage.item.resource"
-          el <- build_core_elements(model,target_type)$elements
-          row <- el[el$path==path,]
-          fields(row)
-          print(row$type_details)
-          uris <- unique(unlist(c(row$type_profiles,row$target_profiles)))
-          for(uri in uris) {
-            name <- sub(".*/","",uri)
-            candidate <- file.path(dir,paste0("StructureDefinition-",name,".json"))
-            if(file.exists(candidate)) {
-              data <- readBin(candidate,"raw",n=file.info(candidate)$size)
-              cat("PROFILE",name,"sha256",digest::digest(data,algo="sha256",serialize=FALSE),"\n")
-              z <- jsonlite::parse_json(rawToChar(data),simplifyVector=FALSE)
-              print(z[c("url","id","kind","type","constrainedType","base","baseDefinition","derivation","abstract")])
-              diff <- z$differential$element
-              print(lapply(diff,function(e) e[intersect(names(e),c("path","min","max","type","fixedCode","fixedUri","patternCode","patternUri","constraint","binding","slicing"))]))
-            } else cat("No by-name profile file",name,"\n")
-          }
-          RS
+          set -euo pipefail
+          test -n "$FHIRBUILD_MODERN_DIRECTORY"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" \
+            FHIRBUILD_CORE_SHA="$FHIRBUILD_CORE_SHA" \
+            FHIRBUILD_MODERN_VERSION="$FHIRBUILD_MODERN_VERSION" \
+            FHIRBUILD_MODERN_DIRECTORY="$FHIRBUILD_MODERN_DIRECTORY" \
+            FHIRBUILD_R5_INSPECTION_DIRECTORY="${FHIRBUILD_R5_INSPECTION_DIRECTORY:-}" \
+            Rscript -e 'library(fhirbuild); library(testthat); stopifnot(requireNamespace("fhircore",quietly=TRUE)); filter <- if(Sys.getenv("FHIRBUILD_MODERN_VERSION")=="5.0.0") "modern-release-inspector|r5-(all|datatype|targeted)-inspector" else "modern-release-inspector"; test_dir("tests/testthat",filter=filter,stop_on_failure=TRUE,reporter="summary")'
