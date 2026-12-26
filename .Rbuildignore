@@ -1,0 +1,8 @@
+^\.github$
+^LICENSE\.md$
+^README\.md$
+^README\.es\.md$
+^ROADMAP\.md$
+^CONTRIBUTING\.md$
+^SECURITY\.md$
+^\.gitignore$
