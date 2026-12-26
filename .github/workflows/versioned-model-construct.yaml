@@ -1,0 +1,42 @@
+name: versioned-model-construct
+on:
+  push:
+    branches: ['experiment/versioned-construct']
+    paths: ['R/**','man/**','tests/**','DESCRIPTION','NAMESPACE','.github/workflows/versioned-model-construct.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: versioned-model-construct-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact official archives for CI only
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 --max-time 120 -H 'FHIR-Package-Download: tarball' https://packages2.fhir.org/packages/hl7.fhir.r4.core/4.0.1 -o "$RUNNER_TEMP/r4.tgz"
+          curl -fsSL --retry 2 --max-time 120 -H 'FHIR-Package-Download: tarball' https://packages2.fhir.org/packages/hl7.fhir.r5.core/5.0.0 -o "$RUNNER_TEMP/r5.tgz"
+          echo "b090bf929e1f665cf2c91583720849695bc38d2892a7c5037c56cb00817fb091  $RUNNER_TEMP/r4.tgz" | sha256sum -c -
+          echo "74b27cd1bfce9e80eaceac431edf230b0945a443564fbf5512f82e5fa50a80d4  $RUNNER_TEMP/r5.tgz" | sha256sum -c -
+          echo "FHIRBUILD_R4_ARCHIVE=$RUNNER_TEMP/r4.tgz" >> "$GITHUB_ENV"
+          echo "FHIRBUILD_R5_ARCHIVE=$RUNNER_TEMP/r5.tgz" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck
+          needs: check
+          cache: 'false'
+      - name: Verify public API against both official model archives
+        run: |
+          R CMD INSTALL .
+          Rscript -e 'library(fhirbuild); stopifnot(requireNamespace("digest", quietly=TRUE), nzchar(Sys.getenv("FHIRBUILD_R4_ARCHIVE")), nzchar(Sys.getenv("FHIRBUILD_R5_ARCHIVE"))); testthat::test_dir("tests/testthat", filter="versioned", stop_on_failure=TRUE)'
+      - name: R CMD check
+        shell: Rscript {0}
+        run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")
