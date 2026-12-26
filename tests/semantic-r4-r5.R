@@ -36,6 +36,7 @@ roundtrip <- function(text,label) checked(label,function() {
     identical(a$source_wire_fingerprint,core_wire_fingerprint(text)),
     identical(a$source_wire_fingerprint,a$target_wire_fingerprint),
     all(a$loss_ledger$status=="preserved"),
+    any(a$loss_ledger$reason=="reviewed_resource_id_string_id_wire_copy"),
     !a$clinical_equivalence_established,
     !identical(a$scoped_identity$source,a$scoped_identity$target),
     identical(a$reference_resolution,"not_performed"))
@@ -44,7 +45,7 @@ roundtrip <- function(text,label) checked(label,function() {
   stopifnot(b$accepted,identical(charToRaw(b$resource_json),charToRaw(enc2utf8(text))),
     identical(b$source_wire_fingerprint,a$source_wire_fingerprint),
     identical(a$scoped_identity$source,b$scoped_identity$target),
-    all(b$loss_ledger$status=="preserved"))
+    all(b$loss_ledger$status=="preserved"),any(b$loss_ledger$reason=="reviewed_resource_id_string_id_wire_copy"))
   report(label,"PASS")
 })
 refuse <- function(text,label,expected,...){

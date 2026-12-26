@@ -78,3 +78,22 @@ model archives before network isolation, verify hashes using fhircore's
 central safe extractor, use installed release 0.1.0 provider, then run in
 offline unprivileged namespace. No archives committed or artifacts uploaded.
 No main, merge or CRAN submission.
+
+## Explicit inherited Resource.id representation review
+
+The initial diagnostic retry [51993302130](https://github.com/f-slg/fhirbuild/actions/runs/51993302130)
+refused even valid positive fixtures at the precise matched Patient.id /
+Observation.id datatype comparison. 38 probes actually ran, 14 correct
+refusals and 24 failed assertions, no accepted conversion. The two existing
+structural Patient assemblies accepted the same synthetic input, and the
+other five reviewed Patient fields passed metadata checks. The two exact
+models expose inherited Resource.id as FHIRPath System.String; the
+FHIR-type extension differs between string and id. See the official
+[R4 Patient snapshot](https://hl7.org/fhir/R4/patient.profile.xml.html)
+and [R5 Patient snapshot](https://hl7.org/fhir/R5/patient.profile.json.html)
+alongside the R4/R5 Resource logical-ID definitions. The same logical ID
+meaning, 0..1 cardinality and common synthetic regex, exact same input
+bytes, and both model gates make this an explicitly reviewed, narrow
+representation exception, not a general type coercion. Only this exact
+Resource.id string/id pair may pass. All other unlike-type comparisons
+remain fail-closed. No acceptance claim until complete retest.

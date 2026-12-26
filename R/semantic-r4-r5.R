@@ -184,11 +184,23 @@ build_semantic_r4_r5 <- function(resource_json, source_model, target_model,
       a <- delta$left_elements$type_details[[d$left_index]]
       b <- delta$right_elements$type_details[[d$right_index]]
       dt <- rules$datatype[[i]]
-      if(!dt %in% model_types(list(type=a)) || !dt %in% model_types(list(type=b))) {
+      left_types <- unname(model_types(list(type=a)))
+      right_types <- unname(model_types(list(type=b)))
+      # Exact inherited Resource.id compiler representation differs:
+      # R4 StructureDefinition declares FHIRPath System.String with FHIR
+      # type string, R5 declares the same system type with FHIR type id.
+      # This is the ONLY explicit unlike-type rule. The Resource logical-id
+      # semantics, regex, same scope and both structural gates still apply.
+      reviewed_id <- n=="id" && identical(p,paste0(type,".id")) && dt=="id" &&
+        identical(left_types,if(from_version=="4.0.1")"string" else "id") &&
+        identical(right_types,if(to_version=="4.0.1")"string" else "id") &&
+        grepl("^DEMO-[A-Za-z0-9.-]{1,59}\\z",x[[n]],perl=TRUE)
+      if(!reviewed_id && (!dt %in% left_types || !dt %in% right_types)) {
         add(paste0(type,".",n),"blocked","datatype_not_shared",d$status)
         next
       }
-      add(paste0(type,".",n),"eligible","explicit_reviewed_identity_copy",d$status,rules$evidence[[i]])
+      reason <- if(reviewed_id)"reviewed_resource_id_string_id_wire_copy" else "explicit_reviewed_identity_copy"
+      add(paste0(type,".",n),"eligible",reason,d$status,rules$evidence[[i]])
     }
     if(blocked()) return(FALSE)
     # Check the explicit datatype subset independently of the generic model
