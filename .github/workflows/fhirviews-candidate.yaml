@@ -24,18 +24,27 @@ jobs:
           use-public-rspm: true
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck, any::remotes
+          extra-packages: any::rcmdcheck
           needs: check
           cache: 'false'
-      - name: Install pinned upstream candidate and verify origin
+      - name: Checkout exact public commit and install
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/fhirviews-candidate"
+          git init -q "$upstream"
+          git -C "$upstream" fetch --depth=1 https://github.com/f-slg/fhirviews.git "$FHIRBUILD_CANDIDATE_SHA"
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          actual="$(git -C "$upstream" rev-parse HEAD)"
+          test "$actual" = "$FHIRBUILD_CANDIDATE_SHA"
+          R CMD INSTALL "$upstream"
+          echo "FHIRBUILD_INSTALLED_CANDIDATE_SHA=$actual" >> "$GITHUB_ENV"
+      - name: Verify candidate capabilities
         shell: Rscript {0}
         run: |
-          sha <- Sys.getenv("FHIRBUILD_CANDIDATE_SHA")
-          remotes::install_github("f-slg/fhirviews", ref = sha,
-            dependencies = FALSE, upgrade = "never",
-            build_vignettes = FALSE, force = TRUE)
-          installed <- utils::packageDescription("fhirviews")
-          stopifnot(identical(installed$RemoteSha, sha))
+          stopifnot(identical(Sys.getenv("FHIRBUILD_INSTALLED_CANDIDATE_SHA"),
+                              Sys.getenv("FHIRBUILD_CANDIDATE_SHA")),
+            as.character(utils::packageVersion("fhirviews")) == "0.6.0.9000")
           report <- fhirviews::fhir_mapping_resources()
           stopifnot(nrow(report) == 143L,
             sum(report$level == "verified") == 19L,

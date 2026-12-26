@@ -26,8 +26,9 @@ test_that("pinned candidate lane cannot silently fall back to CRAN", {
   if (!identical(Sys.getenv("FHIRBUILD_EXPECT_CANDIDATE"), "true")) {
     skip("Dedicated upstream candidate CI only")
   }
-  expect_identical(utils::packageDescription("fhirviews")$RemoteSha,
+  expect_identical(Sys.getenv("FHIRBUILD_INSTALLED_CANDIDATE_SHA"),
                    Sys.getenv("FHIRBUILD_CANDIDATE_SHA"))
+  expect_identical(as.character(utils::packageVersion("fhirviews")), "0.6.0.9000")
   capability <- build_capabilities()
   expect_equal(nrow(capability), 143L)
   expect_equal(sum(capability$level == "verified"), 19L)
