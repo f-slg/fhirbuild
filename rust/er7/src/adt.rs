@@ -8,11 +8,11 @@ pub struct MappingError {
     pub segment: &'static str,
     pub field: usize,
 }
-fn err(code: &'static str, segment: &'static str, field: usize) -> MappingError {
+pub(crate) fn err(code: &'static str, segment: &'static str, field: usize) -> MappingError {
     MappingError { code, segment, field }
 }
 
-fn fields(s: &Segment, name: &'static str, allowed: &[usize]) -> Result<(), MappingError> {
+pub(crate) fn fields(s: &Segment, name: &'static str, allowed: &[usize]) -> Result<(), MappingError> {
     for (i, f) in s.fields.iter().enumerate() {
         if !f.raw.is_empty() && !allowed.contains(&(i + 1)) {
             return Err(err("unmapped_field", name, i + 1));
@@ -22,7 +22,7 @@ fn fields(s: &Segment, name: &'static str, allowed: &[usize]) -> Result<(), Mapp
 }
 
 // Validate cardinality and all nonempty components before reading values.
-fn components<'a>(s: &'a Segment, name: &'static str, n: usize, max: usize)
+pub(crate) fn components<'a>(s: &'a Segment, name: &'static str, n: usize, max: usize)
     -> Result<Vec<Option<&'a str>>, MappingError>
 {
     let Some(f) = s.field(n) else { return Ok(vec![None; max]); };
@@ -41,17 +41,17 @@ fn components<'a>(s: &'a Segment, name: &'static str, n: usize, max: usize)
     }
     Ok(out)
 }
-fn scalar<'a>(s: &'a Segment,name: &'static str,n: usize) -> Result<Option<&'a str>,MappingError> {
+pub(crate) fn scalar<'a>(s: &'a Segment,name: &'static str,n: usize) -> Result<Option<&'a str>,MappingError> {
     Ok(components(s,name,n,1)?[0])
 }
-fn required<'a>(x: Option<&'a str>, s: &'static str,n: usize) -> Result<&'a str,MappingError> {
+pub(crate) fn required<'a>(x: Option<&'a str>, s: &'static str,n: usize) -> Result<&'a str,MappingError> {
     x.ok_or_else(||err("missing_required",s,n))
 }
-fn synthetic_id(x: &str) -> bool {
+pub(crate) fn synthetic_id(x: &str) -> bool {
     x.starts_with("DEMO-") && x.len()>5 && x.len()<=64 &&
     x.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'-' || b==b'.')
 }
-fn day(x: &str) -> Option<String> {
+pub(crate) fn day(x: &str) -> Option<String> {
     if x.len()!=8 || !x.bytes().all(|b| b.is_ascii_digit()) { return None; }
     let y:u32=x[..4].parse().ok()?;
     let m:u32=x[4..6].parse().ok()?;
@@ -61,7 +61,7 @@ fn day(x: &str) -> Option<String> {
     if y==0 || d==0 || d>last { return None; }
     Some(format!("{:04}-{:02}-{:02}",y,m,d))
 }
-fn json(s: &str) -> String {
+pub(crate) fn json(s: &str) -> String {
     let mut r=String::from("\"");
     for c in s.chars() {
         match c {
