@@ -1,0 +1,35 @@
+name: Synthetic terminology and closed graph integration
+on:
+  push:
+    branches: ['qa/terminology-closed-graph']
+    paths: ['tools/qa-terminology-graph.R','.github/workflows/qa-terminology-graph.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Exact staged dependencies and runtime source
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          fetch_exact "$RUNNER_TEMP/core" https://github.com/f-slg/fhircore.git 7395f62617ee54dc7705825ea178db2cfc8a7d24
+          fetch_exact "$RUNNER_TEMP/views" https://github.com/f-slg/fhirviews.git 8c5f4805699398f66080965fe4de7cf87510d8de
+          fetch_exact "$RUNNER_TEMP/build" https://github.com/f-slg/fhirbuild.git 3fbfc6d461e644f196fdaf40fd7b5631dece1b7f
+          Rscript -e 'install.packages(c("testthat","digest","xml2","jsonlite","fhirviews","processx"))'
+          R CMD INSTALL "$RUNNER_TEMP/core" "$RUNNER_TEMP/views" "$RUNNER_TEMP/build"
+      - name: Synthetic exact-wire integration, network namespace disabled
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" Rscript tools/qa-terminology-graph.R
