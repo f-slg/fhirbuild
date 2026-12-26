@@ -1,4 +1,4 @@
-import json, subprocess, sys
+import json, subprocess, sys, hashlib
 
 binary = sys.argv[1]
 def fixture(trigger="A01", classification="I"):
@@ -15,6 +15,7 @@ def assert_ok(msg,status,code):
     assert p.returncode==0,p.stderr
     assert p.stderr==""
     out=json.loads(p.stdout)
+    assert out["input_sha256"]==hashlib.sha256(msg.encode()).hexdigest()
     assert out["target"]=="4.0.1" and out["unmapped"]==[]
     b=out["bundle"]; assert b["type"]=="collection"
     assert len(b["entry"])==2
