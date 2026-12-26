@@ -14,8 +14,8 @@ Description: Builds linked HL7 FHIR R4 resources from explicitly mapped
     inspect versioned base resource model metadata, assemble a restricted
     synthetic subset, and translate or archive explicitly scoped synthetic
     HL7 v2, V3 and CDA inputs. These are not clinical validators.
-    Optional shared-model functions use 'fhircore', a separately installed
-    development package obtainable from <https://github.com/f-slg/fhircore>.
+    Optional shared-model functions use the separately installed 'fhircore'
+    release with an explicit version, interface and local model fingerprint gate.
     The optional native demonstration requires a separately compiled,
     trusted local runner; the package does not ship or build it, download
     models or execute network requests during installation or checking.
@@ -23,7 +23,7 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
 Imports: fhirviews (>= 0.5.1), jsonlite
-Suggests: testthat (>= 3.0.0), digest, xml2, fhircore (>= 0.0.0.9000)
+Suggests: testthat (>= 3.0.0), digest, xml2, fhircore (>= 0.1.0)
 Config/testthat/edition: 3
 URL: https://github.com/f-slg/fhirbuild
 BugReports: https://github.com/f-slg/fhirbuild/issues
