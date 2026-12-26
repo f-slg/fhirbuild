@@ -1,5 +1,7 @@
 # fhirbuild
 
+> **Candidato integrado 0.2.0.9000 (sin publicar).** Consulta [alcance y evidencia](docs/INTEGRATED-CANDIDATE.md). La API tabular R4 permanece intacta; los adaptadores sintéticos no constituyen conversión universal ni validación clínica.
+
 **Construcción de recursos HL7 FHIR R4 vinculados, a partir de mapeos
 tabulares explícitos; comprobación del grafo y preparación de artefactos
 locales de interoperabilidad.**
