@@ -1,7 +1,8 @@
 \name{build_r5_inspect}
 \alias{build_r5_inspect}
 \title{Inspect a bounded structural subset of any pinned R5 resource type}
-\usage{build_r5_inspect(model, resource, preview = FALSE, datatypes = FALSE)}
+\usage{build_r5_inspect(model, resource, preview = FALSE, datatypes = FALSE,
+  advanced = FALSE, integer_decimal = FALSE)}
 \arguments{
   \item{model}{An exact R5 \code{fhirbuild_core_model} opened with
     \code{build_core_model()} using the verified shared core candidate and a
@@ -11,6 +12,11 @@
     unnamed lists. Only synthetic inputs are intended. JSON text is not accepted.}
   \item{datatypes}{Logical opt-in for nine explicitly scoped complex datatypes.
     Requires the separately verified shared datatype candidate pin; no fallback.}
+  \item{advanced}{Opt in to CodeableReference, named-event TriggerDefinition,
+    and Money under the exact integer-only decimal contract. Requires datatype mode.}
+  \item{integer_decimal}{Additional explicit opt in for Money/Quantity values
+    provided as nonnegative scalar plain R integers (e.g. 1L), not R doubles,
+    strings, arbitrary decimals or original wire lexemes. Requires advanced mode.}
   \item{preview}{Logical opt-in. Return the unchanged input only when every
     encountered field is in the checked structural subset. Default FALSE.}
 }
@@ -33,8 +39,14 @@
   Period, Address, Reference, Quantity metadata and Attachment metadata are
   inspected recursively. Reference requires a relative synthetic concrete type
   and exact base target profiles; there is no resolution. Attachment data, URL,
-  size and hash and Quantity numeric value are not evaluated and are rejected
-  as unsupported. Other complex datatypes, unresolved content reuse, profiled types, primitive
+  size and hash remain unsupported. Quantity numeric values remain unsupported
+  unless both advanced and integer_decimal modes are selected, and then only
+  exact nonnegative scalar plain R integers are accepted. Money requires this
+  contract and a three-uppercase-letter currency lexical subset; no currency
+  terminology is verified. CodeableReference supports exactly one concept or
+  relative Reference, never claims equivalence between both. Named-event
+  TriggerDefinition accepts only a synthetic name and type, never evaluates or
+  executes a trigger. Other complex datatypes, unresolved content reuse, profiled types, primitive
   extension siblings, extensions, contained resources and precision-sensitive
   numeric types are fail-closed unsupported when supplied. Bounds are 256
   object fields, 100 array elements, 4096 total traversal nodes, depth 12,

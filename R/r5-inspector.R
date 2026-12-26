@@ -68,7 +68,13 @@
 #' Inspect a plain synthetic R5 resource against a pinned local base snapshot.
 #' No output unless explicit structural-only preview is requested and every
 #' supplied supported field and required cardinality is checked.
-build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE) {
+build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE,
+                             advanced = FALSE, integer_decimal = FALSE) {
+  if (!is.logical(advanced) || length(advanced) != 1L || is.na(advanced) ||
+      !is.logical(integer_decimal) || length(integer_decimal) != 1L ||
+      is.na(integer_decimal)) model_error("invalid_advanced_mode")
+  if ((advanced && !isTRUE(datatypes)) || (integer_decimal && !isTRUE(advanced)))
+    model_error("advanced_opt_in_required")
   if (!is.logical(datatypes) || length(datatypes) != 1L || is.na(datatypes))
     model_error("invalid_datatype_mode")
   if (!is.logical(preview) || length(preview) != 1L || is.na(preview))
@@ -94,17 +100,21 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
   datatype_fingerprints <- stats::setNames(character(), character())
   registered <- c("Identifier", "HumanName", "Coding", "CodeableConcept",
                   "Quantity", "Reference", "Period", "Address", "Attachment")
+  if (advanced) registered <- c(registered, "CodeableReference", "TriggerDefinition", "Money")
   datatype_catalog <- if (datatypes) fhircore::core_model_datatypes(model$handle) else NULL
   output <- function(status, code, path, checked, snapshot = NA_character_,
-                     x = NULL, required_fields = character()) {
+                     x = NULL, required_fields = character(), blocked_datatype = NA_character_) {
     list(version = "5.0.0", model_manifest = pin,
          resource_type = type,
          definition_fingerprint = snapshot,
          status = status, structural_checks_complete = identical(status, "supported_subset"),
          preview_requested = preview,
-         datatype_mode = datatypes, datatype_fingerprints = datatype_fingerprints,
+         datatype_mode = datatypes, advanced_mode = advanced,
+         integer_decimal_mode = integer_decimal,
+         datatype_fingerprints = datatype_fingerprints,
          scope = "R5 base structural subset only; not clinical or FHIR conformance",
          diagnostics = data.frame(path = path, code = code, status = status,
+                                  datatype = blocked_datatype,
                                   stringsAsFactors = FALSE),
          checks = checked,
          required_root_fields = required_fields,
@@ -116,9 +126,10 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
   checked <- 0L
   snapshot <- NA_character_
   required_fields <- character()
-  reject <- function(status, code, path) {
+  reject <- function(status, code, path, blocked_datatype = NA_character_) {
     stop(structure(list(message = "R5 structural inspection did not produce a preview.",
-      call = NULL, status = status, code = code, path = path),
+      call = NULL, status = status, code = code, path = path,
+      blocked_datatype = blocked_datatype),
       class = c("fhirbuild_r5_inspection_error", "error", "condition")))
   }
   if (!.r5_plain_object(resource) || !.r5_text(resource[["resourceType"]]))
@@ -208,7 +219,43 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
     }
     invisible(TRUE)
   }
-  walk <- function(obj, schema, parent, diagnostic, depth, datatype = NULL) {
+  # Exact integer-valued synthetic decimals, not arbitrary FHIR decimal
+  # lexemes. A pre-parsed R double or character string is never accepted.
+  exact_decimal <- function(x) {
+    is.integer(x) && is.null(attributes(x)) && length(x) == 1L &&
+      !is.na(x) && x >= 0L
+  }
+  check_advanced <- function(one, chosen, diagnostic) {
+    if (!.r5_plain_object(one))
+      reject("rejected", "plain_object_required", diagnostic, chosen)
+    if (identical(chosen, "CodeableReference")) {
+      # Both variants could be semantically equivalent or contradictory. There
+      # is no equivalence engine; the narrow subset requires exactly one.
+      members <- intersect(names(one), c("concept","reference"))
+      if (length(members) != 1L)
+        reject("unsupported", "codeable_reference_exclusive_member_required",
+               diagnostic, chosen)
+    }
+    if (identical(chosen, "TriggerDefinition")) {
+      if (!.r5_text(one[["type"]]) ||
+          !identical(one[["type"]], "named-event") ||
+          !.r5_text(one[["name"]]) ||
+          !grepl("^DEMO-[A-Za-z0-9.-]{1,59}$", one[["name"]]))
+        reject("unsupported", "synthetic_named_trigger_only", diagnostic, chosen)
+    }
+    if (identical(chosen, "Money")) {
+      if (!integer_decimal)
+        reject("unsupported", "integer_decimal_opt_in_required", diagnostic, chosen)
+      if (!exact_decimal(one[["value"]]))
+        reject("unsupported", "exact_nonnegative_r_integer_required", diagnostic, chosen)
+      if (!.r5_text(one[["currency"]]) ||
+          !grepl("^[A-Z]{3}$", one[["currency"]]))
+        reject("rejected", "currency_lexical_subset_required", diagnostic, chosen)
+    }
+    invisible(TRUE)
+  }
+  walk <- function(obj, schema, parent, diagnostic, depth, datatype = NULL,
+                   outer_targets = character()) {
     tick(diagnostic, obj, depth)
     if (!.r5_plain_object(obj)) reject("rejected", "plain_object_required", diagnostic)
     d <- direct(schema, parent, diagnostic)$rows
@@ -246,8 +293,15 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
       if (identical(datatype, "Attachment") && !key %in%
           c("id","contentType","language","title","creation"))
         reject("unsupported", "attachment_payload_not_evaluated", path)
-      if (identical(datatype, "Quantity") && !key %in% c("id","unit","system","code"))
-        reject("unsupported", "quantity_precision_not_evaluated", path)
+      if (identical(datatype, "Quantity") &&
+          !key %in% c("id","unit","system","code",
+                     if (integer_decimal) "value" else character()))
+        reject("unsupported", "quantity_precision_not_evaluated", path, datatype)
+      if (identical(datatype, "Money") && !key %in% c("id","value","currency"))
+        reject("unsupported", "money_field_not_evaluated", path, datatype)
+      if (identical(datatype, "TriggerDefinition") &&
+          !key %in% c("id","type","name"))
+        reject("unsupported", "trigger_payload_not_evaluated", path, datatype)
       if (d$max[[i]] == "0") reject("rejected", "forbidden_element", path)
       # Reject unresolved reuse/contentReference and type profiles. Core retains
       # them rather than materializing a schema or interpreting a profile.
@@ -280,13 +334,28 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
           if (!(identical(datatype, "Reference") && key == "type" && chosen == "uri") &&
               !isTRUE(.r5_primitive(one, chosen)))
             reject("rejected", "primitive_subset_mismatch", path)
+        } else if (identical(chosen, "decimal") && key == "value" &&
+                   integer_decimal && isTRUE(datatype %in% c("Money","Quantity"))) {
+          if (!exact_decimal(one))
+            reject("unsupported", "exact_nonnegative_r_integer_required", path, datatype)
         } else if (datatypes && chosen %in% registered) {
-          if (identical(chosen, "Reference"))
-            check_reference(one, d$target_profiles[[i]][[j]], path)
+          if (identical(chosen, "Reference")) {
+            # CodeableReference field-level targetProfile applies to its
+            # reference member. Both outer and inner admissibility must hold.
+            if (identical(datatype, "CodeableReference")) {
+              check_reference(one, outer_targets, path)
+              inner <- d$target_profiles[[i]][[j]]
+              if (length(inner)) check_reference(one, inner, path)
+            } else check_reference(one, d$target_profiles[[i]][[j]], path)
+          }
+          if (advanced && chosen %in% c("CodeableReference","TriggerDefinition","Money"))
+            check_advanced(one, chosen, path)
           nested <- datatype_schema(chosen, path)
-          walk(one, nested, chosen, path, depth + 1L, datatype = chosen)
+          walk(one, nested, chosen, path, depth + 1L, datatype = chosen,
+               outer_targets = if (identical(chosen,"CodeableReference"))
+                 d$target_profiles[[i]][[j]] else character())
         } else {
-          reject("unsupported", "complex_or_precision_sensitive_datatype", path)
+          reject("unsupported", "complex_or_precision_sensitive_datatype", path, chosen)
         }
         checked <<- checked + 1L
       }
@@ -302,5 +371,5 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
            snapshot, resource, required_fields)
   }, fhirbuild_r5_inspection_error = function(e)
     output(e$status, e$code, e$path, checked, snapshot,
-           required_fields = required_fields))
+           required_fields = required_fields, blocked_datatype = e$blocked_datatype))
 }
