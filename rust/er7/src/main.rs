@@ -1,4 +1,5 @@
 mod adt;
+mod oru;
 use std::io::{self, Read, Write};
 use fhirbuild_er7::{Limits, parse_er7};
 use sha2::{Digest,Sha256};
@@ -12,7 +13,7 @@ const MAX_BATCH_OUTPUT: usize = 32 * 1024 * 1024;
 
 // The single-message CLI and framed batch use this exact conversion and error
 // serializer. Batch payload bytes are identical to one CLI invocation.
-fn convert(input: &[u8], limits: Limits) -> Result<String, String> {
+fn convert_for(input: &[u8], limits: Limits, mapper: fn(&fhirbuild_er7::Message)->Result<String,adt::MappingError>) -> Result<String, String> {
     let msg = match parse_er7(input, limits) {
         Ok(m) => m,
         Err(e) => {
@@ -22,12 +23,28 @@ fn convert(input: &[u8], limits: Limits) -> Result<String, String> {
                 e.code, segment, field));
         }
     };
-    match adt::adt_r4(&msg) {
+    match mapper(&msg) {
         Ok(result) => Ok(format!("{{\"input_sha256\":\"{:x}\",{}\n",
             Sha256::digest(input), &result[1..])),
         Err(e) => Err(format!("{{\"error\":\"{}\",\"segment\":\"{}\",\"field\":{}}}\n",
             e.code,e.segment,e.field)),
     }
+}
+
+fn convert(input: &[u8], limits: Limits) -> Result<String,String> {
+    convert_for(input,limits,adt::adt_r4)
+}
+fn convert_oru(input: &[u8], mut limits: Limits) -> Result<String,String> {
+    limits.max_bytes=65_536;
+    limits.max_segments=19;
+    // ORU example explicitly negotiates CR-only ASCII ER7 and one message.
+    if input.len()>limits.max_bytes {
+        return Err("{\"error\":\"MessageTooLarge\",\"segmentIndex\":null,\"field\":null}\n".into());
+    }
+    if !input.ends_with(b"\r") || input.contains(&b'\n') || !input.is_ascii() {
+        return Err("{\"error\":\"unsupported_transport\",\"segment\":\"message\",\"field\":0}\n".into());
+    }
+    convert_for(input,limits,oru::oru_r4)
 }
 
 fn read_u32(input: &mut impl Read) -> Result<usize, &'static str> {
@@ -97,16 +114,18 @@ fn main() {
         }
         return;
     }
-    if !args.is_empty() {
+    let oru_mode=args.len()==1 && args[0].as_os_str()==std::ffi::OsStr::new("--oru-r4-v1");
+    if !args.is_empty() && !oru_mode {
         eprintln!("{{\"error\":\"unsupported_mode\"}}");
         std::process::exit(2);
     }
     let mut input = Vec::new();
-    if io::stdin().lock().take(limits.max_bytes as u64+1).read_to_end(&mut input).is_err() {
+    let limit=if oru_mode {65_536} else {limits.max_bytes};
+    if io::stdin().lock().take(limit as u64+1).read_to_end(&mut input).is_err() {
         eprintln!("{{\"error\":\"input_io\"}}");
         std::process::exit(2);
     }
-    match convert(&input, limits) {
+    match if oru_mode {convert_oru(&input,limits)} else {convert(&input,limits)} {
         Ok(result) => print!("{}",result),
         Err(e) => {
             eprint!("{}",e);
