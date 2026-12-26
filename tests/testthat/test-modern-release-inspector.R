@@ -196,8 +196,8 @@ test_that("all exact resource names receive systematic bounded release-specific 
   print(base::table(report$unknown_probe))
   print(base::table(report$id_probe))
   expect_equal(nrow(report),expected[[v]])
-  if (v %in% c("1.0.2","3.0.2","5.0.0"))
-    expect_equal(sum(report$generated_status=="supported_subset"),expected[[v]])
+  expect_equal(sum(report$generated_status=="supported_subset"),expected[[v]])
+  expect_true(all(report$unknown_probe=="rejected"))
 })
 
 test_that("historical DataElement only previews a path-only real ElementDefinition", {
