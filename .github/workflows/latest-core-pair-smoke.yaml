@@ -1,0 +1,91 @@
+name: Exact af19 core and final strict views smoke
+on:
+  push:
+    branches: ['candidate/integrated-development-0.3-core-release-pin']
+    paths: ['R/**','NAMESPACE','DESCRIPTION','tests/**','man/**','rust/**','tools/**','.github/workflows/latest-core-pair-smoke.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: integrated-development-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ['integration']
+    env:
+      FHIRBUILD_CORE_SHA: af19c2e66c9910ada47d05b273dc464cea5b518f
+      FHIRBUILD_CANDIDATE_SHA: 8c5f4805699398f66080965fe4de7cf87510d8de
+      FHIRBUILD_LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install exact verified core and strict row engine candidates
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          core="$RUNNER_TEMP/core-candidate"
+          views="$RUNNER_TEMP/views-candidate"
+          fetch_exact "$core" https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          fetch_exact "$views" https://github.com/f-slg/fhirviews.git "$FHIRBUILD_CANDIDATE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","testthat","xml2","fhirviews"))'
+          R CMD INSTALL "$core"
+          R CMD INSTALL "$views"
+          R CMD INSTALL .
+          Rscript -e 'stopifnot(as.character(packageVersion("fhircore"))=="0.1.0",as.character(packageVersion("fhirviews"))=="0.6.0.9000",nrow(fhirviews::fhir_mapping_resources())==143L,as.character(packageVersion("fhirbuild"))=="0.3.0.9000")'
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+          echo "FHIRBUILD_INSTALLED_CANDIDATE_SHA=$(git -C "$views" rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Verify exact official model bytes using central extraction and archive locks
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          lane=os.environ["FHIRBUILD_LANE"]
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              locks={r["version"]:r for r in csv.DictReader(f)}
+          versions=["4.0.1","5.0.0"] if lane=="integration" else [lane]
+          for version in versions:
+              root=pathlib.Path(os.environ["RUNNER_TEMP"])/("model-"+version)
+              root.mkdir()
+              archive=root/"model.tgz"
+              package=PACKAGES[version]
+              subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{version}","-o",str(archive)],check=True)
+              with archive.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==locks[version]["archive_sha256"]
+              dest=root/"model"
+              dest.mkdir()
+              extract_selected(archive,dest)
+              archive.unlink()
+              with open(os.environ["GITHUB_ENV"],"a") as f:
+                  if lane!="integration":
+                      f.write(f"FHIRBUILD_MODERN_DIRECTORY={dest}\n")
+                      f.write(f"FHIRBUILD_MODERN_VERSION={version}\n")
+                      if version=="5.0.0":
+                          f.write(f"FHIRBUILD_R5_INSPECTION_DIRECTORY={dest}\n")
+                  elif version=="4.0.1":
+                      f.write(f"QA_R4_DIR={dest}\n")
+                      f.write(f"FHIRBUILD_CORE_DIRECTORY={dest}\n")
+                  else:
+                      f.write(f"QA_R5_DIR={dest}\n")
+          PY
+      - name: Exact paired provider, inspector, semantic and R4 constructor smoke offline
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" \
+            QA_R4_DIR="$QA_R4_DIR" QA_R5_DIR="$QA_R5_DIR" FHIRBUILD_CORE_SHA="$FHIRBUILD_CORE_SHA" \
+            Rscript tools/qa-latest-core-pair.R
