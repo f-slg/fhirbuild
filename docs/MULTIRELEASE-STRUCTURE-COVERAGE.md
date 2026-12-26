@@ -1,6 +1,6 @@
 # Multi-release structural assembly coverage
 
-Same central fhircore exact candidate f365f960561363510bad85a16ceb0d94a03050cb. No schema duplication. Each version's pinned official base resource snapshot controls field existence, types and cardinality. Additional releases have deliberately narrower **Patient/Observation only** field gates; all known but unsupported fields or datatypes reject. No generic construction claim.
+Same central fhircore exact candidate 05c2a73b8d82678a2fbaabf9ca66baee63d4e351. No schema duplication. Each version's pinned official base resource snapshot controls field existence, types and cardinality. Additional releases have deliberately narrower **Patient/Observation only** field gates; all known but unsupported fields or datatypes reject. No generic construction claim.
 
 | Exact release | Structural subset fixtures | Distinct tested gates |
 |---|---|---|
