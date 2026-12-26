@@ -1,5 +1,4 @@
 import json, subprocess, sys
-from pathlib import Path
 
 binary = sys.argv[1]
 def fixture(trigger="A01", classification="I"):
@@ -48,4 +47,4 @@ reject(a.replace("PV1|1|I","PV1|1|O"),"unsupported_class")
 reject(a.replace("DEMO-V^^^DEMO^VN",""),"missing_required")
 reject(a+"ZXX|1\r","unsupported_segment_sequence")
 reject(a.replace("EVN|A01","EVN|A04"),"event_mismatch")
-print("15 CLI contract cases passed")
+print("16 CLI contract cases passed")
