@@ -1,0 +1,22 @@
+name: rust-er7-experiment
+on:
+  push:
+    branches: ['experiment/hl7v2-er7-rust']
+    paths: ['rust/er7/**', '.github/workflows/rust-er7-experiment.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rust-er7-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test experimental parser
+        run: |
+          rustc --version --verbose
+          cargo --version
+          cargo test --manifest-path rust/er7/Cargo.toml

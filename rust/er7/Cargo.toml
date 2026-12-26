@@ -1,0 +1,11 @@
+[package]
+name = "fhirbuild-er7"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+description = "Experimental bounded HL7 v2 ER7 tokenizer for fhirbuild"
+publish = false
+
+[lib]
+path = "src/lib.rs"

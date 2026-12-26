@@ -5,3 +5,4 @@
 *.Rcheck/
 *.tar.gz
 .env
+rust/er7/target/
