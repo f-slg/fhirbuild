@@ -21,7 +21,9 @@ model_name <- function(resource) {
   paste0("package/StructureDefinition-", resource, ".json")
 }
 
-model_snapshot <- function(archive, resource, version) {
+with_model_archive <- function(archive, version, select, read) {
+  if (!is_scalar_text(version) || !version %in% names(model_locks))
+    model_error("unsupported_version")
   lock <- model_locks[[version]]
   if (!requireNamespace("digest", quietly = TRUE)) model_error("optional_dependency_unavailable")
   if (!is_scalar_text(archive) || !file.exists(archive) || dir.exists(archive))
@@ -39,11 +41,10 @@ model_snapshot <- function(archive, resource, version) {
     model_error("model_hash_mismatch")
   # Only the locked exact official byte archive is decompressed; extract
   # specific known members into the private directory, not arbitrary paths.
-  names <- c("package/package.json", model_name(resource),
-             model_name("CodeableConcept"))
   members <- tryCatch(utils::untar(staged, list = TRUE, tar = "internal"),
                       error = function(e) model_error("model_archive"))
-  if (any(vapply(names, function(n) sum(members == n) != 1L, logical(1))))
+  names <- c("package/package.json", select(members))
+  if (anyDuplicated(names) || any(vapply(names, function(n) sum(members == n) != 1L, logical(1))))
     model_error("model_members")
   status <- tryCatch(utils::untar(staged, files = names, exdir = folder, tar = "internal"),
                      error = function(e) model_error("model_archive"))
@@ -52,6 +53,13 @@ model_snapshot <- function(archive, resource, version) {
   pkg <- model_json(file.path(folder, names[[1L]]))
   if (!identical(pkg$name, lock$package) || !identical(pkg$version, version))
     model_error("model_version_mismatch")
+  read(folder, names[-1L], lock)
+}
+
+model_snapshot <- function(archive, resource, version) {
+  with_model_archive(archive, version,
+    select = function(members) c(model_name(resource), model_name("CodeableConcept")),
+    read = function(folder, names, lock) {
   read_sd <- function(path, type) {
     d <- model_json(file.path(folder, path))
     if (!identical(d$resourceType, "StructureDefinition") ||
@@ -63,9 +71,10 @@ model_snapshot <- function(archive, resource, version) {
     # Base resource snapshots only; no arbitrary profile assumptions.
     d$snapshot$element
   }
-  list(resource = read_sd(names[[2L]], resource),
-       codeable = read_sd(names[[3L]], "CodeableConcept"),
+  list(resource = read_sd(names[[1L]], resource),
+       codeable = read_sd(names[[2L]], "CodeableConcept"),
        package = lock$package, sha256 = lock$sha256)
+    })
 }
 
 model_direct <- function(snapshot, root) {
