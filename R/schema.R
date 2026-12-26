@@ -58,7 +58,8 @@ build_model_schema <- function(version, model_archive) {
         # specializations identified by exact resource kind/type/canonical.
         if (!identical(d$resourceType, "StructureDefinition") ||
             !identical(d$kind, "resource") ||
-            !identical(d$derivation, "specialization") ||
+            !(identical(d$derivation, "specialization") ||
+              (identical(d$type, "Resource") && isTRUE(d$abstract) && is.null(d$derivation))) ||
             !is_scalar_text(d$type) ||
             !identical(d$url, paste0("http://hl7.org/fhir/StructureDefinition/", d$type)))
           next
