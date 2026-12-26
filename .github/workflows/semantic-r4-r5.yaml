@@ -1,0 +1,91 @@
+name: bounded R4 R5 semantic subset
+on:
+  push:
+    branches: [experiment/semantic-r4-r5-subset]
+    paths: ['R/semantic-r4-r5.R','NAMESPACE','man/build_semantic_r4_r5.Rd','tests/semantic-r4-r5.R','.github/workflows/semantic-r4-r5.yaml']
+permissions:
+  contents: read
+concurrency:
+  group: bounded-semantic-r4-r5
+  cancel-in-progress: true
+jobs:
+  bounded:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install exact core release and stable fhirviews
+        shell: bash
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/semantic-core"
+          sha="a93e04227ff6086804ff158f37e9ba713858b098"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git "$sha"
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "$sha"
+          Rscript -e 'install.packages(c("remotes","digest","jsonlite")); remotes::install_version("fhirviews",version="0.5.1",upgrade="never",dependencies=NA)'
+          R CMD INSTALL "$core"
+          R CMD INSTALL .
+          Rscript -e 'stopifnot(as.character(packageVersion("fhirviews"))=="0.5.1",as.character(packageVersion("fhircore"))=="0.1.0"); invisible(parse(file="R/semantic-r4-r5.R")); invisible(parse(file="tests/semantic-r4-r5.R"))'
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+      - name: Exact official model inputs using the trusted core extractor
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              rows={r["version"]:r for r in csv.DictReader(f)}
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"semantic-models"
+          root.mkdir()
+          with open(os.environ["GITHUB_ENV"],"a") as env:
+              for v,label in [("4.0.1","R4"),("5.0.0","R5")]:
+                  archive=root/(label+".tgz")
+                  output=root/label
+                  output.mkdir()
+                  package=PACKAGES[v]
+                  subprocess.run(["curl","-fsSL","--retry","2","--max-time","120","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{v}","-o",str(archive)],check=True)
+                  with archive.open("rb") as f:
+                      actual=hashlib.file_digest(f,"sha256").hexdigest()
+                  assert actual==rows[v]["archive_sha256"],"official model archive hash mismatch"
+                  print("Exact model",v,actual)
+                  extract_selected(archive,output)
+                  env.write(f"QA_{label}_DIR={output}\n")
+          PY
+      - name: Exercise bounded conversion only in proven no-egress namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          rscript="$(command -v Rscript)"
+          libs="$("$rscript" -e 'cat(paste(.libPaths(),collapse=":"))')"
+          host_ns="$(readlink /proc/self/ns/net)"
+          qa_user="$(id -un)"
+          qa_uid="$(id -u)"
+          cat > "$RUNNER_TEMP/semantic-netns.sh" <<'SH'
+          set -euo pipefail
+          host_ns="$1"; shift
+          user="$1"; shift
+          uid_expected="$1"; shift
+          home="$1"; shift
+          path="$1"; shift
+          libs="$1"; shift
+          rscript="$1"; shift
+          r4="$1"; shift
+          r5="$1"; shift
+          actual_ns="$(readlink /proc/self/ns/net)"
+          [[ "$actual_ns" != "$host_ns" ]] || exit 80
+          [[ "$(ip -o link show | awk -F '[: ]+' '{print $2}')" == lo ]] || exit 81
+          [[ -z "$(ip -o route show)" ]] || exit 82
+          [[ -z "$(ip -6 -o route show)" ]] || exit 83
+          echo "NAMESPACE_NETWORK,distinct_inode,lo_only,no_IPv4_IPv6_routes"
+          runuser -u "$user" -- env -i HOME="$home" PATH="$path" R_LIBS_USER="$libs" R_LIBS_SITE="" LANG=C.UTF-8 LC_ALL=C.UTF-8 QA_HOST_NETNS="$host_ns" QA_EXPECT_UID="$uid_expected" QA_R4_DIR="$r4" QA_R5_DIR="$r5" "$rscript" --vanilla tests/semantic-r4-r5.R
+          SH
+          sudo unshare --net --fork -- bash "$RUNNER_TEMP/semantic-netns.sh" "$host_ns" "$qa_user" "$qa_uid" "$HOME" "$PATH" "$libs" "$rscript" "$QA_R4_DIR" "$QA_R5_DIR"

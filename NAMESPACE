@@ -24,3 +24,5 @@ export(build_cda_archive)
 export(build_v3_patient_add)
 
 export(build_parameters)
+
+export(build_semantic_r4_r5)
