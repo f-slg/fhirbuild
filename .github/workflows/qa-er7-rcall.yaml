@@ -1,0 +1,70 @@
+name: Internal Rust ER7 registered R call QA
+on:
+  push:
+    branches: ['qa/internal-rust-er7-rcall']
+    paths: ['tools/qa-er7-rcall/**','.github/workflows/qa-er7-rcall.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Stage exact R engine and locked Rust source dependencies (no build)
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/er7qa"
+          mkdir -p "$work/.cargo"
+          src="$GITHUB_WORKSPACE"
+          views="$RUNNER_TEMP/views"
+          git init -q "$views"
+          git -C "$views" fetch --depth=1 https://github.com/f-slg/fhirviews.git 8c5f4805699398f66080965fe4de7cf87510d8de
+          git -C "$views" checkout --detach FETCH_HEAD
+          test "$(git -C "$views" rev-parse HEAD)" = 8c5f4805699398f66080965fe4de7cf87510d8de
+          Rscript -e 'install.packages(c("testthat","digest","xml2","jsonlite","fhirviews","processx"))'
+          # Fetch allowed exact lock checksums into transient vendor directory only.
+          cargo vendor --locked --manifest-path "$src/rust/er7/Cargo.toml" "$work/vendor" > "$work/.cargo/config.toml"
+          python3 "$src/tools/qa-er7-rcall/prepare.py" "$src" "$work"
+          echo "QA_ER7_WORK=$work" >> "$GITHUB_ENV"
+      - name: Build both trusted native paths and exact R package offline
+        run: |
+          set -euo pipefail
+          work="$QA_ER7_WORK"
+          src="$GITHUB_WORKSPACE"
+          runner_user="$(id -un)"
+          sudo unshare --net -- runuser -u "$runner_user" -- env PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" QA_ER7_WORK="$work" SRC="$src" VIEWS="$RUNNER_TEMP/views" bash -euo pipefail -c '
+            cd "$QA_ER7_WORK"
+            rustc --version
+            cargo --version
+            Rscript --version
+            lscpu | grep -E "Model name|CPU\(s\):" || true
+            CARGO_TARGET_DIR="$QA_ER7_WORK/target-cli" cargo build --locked --offline --release -j 2 --manifest-path "$SRC/rust/er7/Cargo.toml" --bin fhirbuild-er7
+            RUSTFLAGS="-C relocation-model=pic" CARGO_TARGET_DIR="$QA_ER7_WORK/target-abi" cargo build --locked --offline --release -j 2 --manifest-path "$QA_ER7_WORK/abi/Cargo.toml"
+            printf "CFLAGS = -O3 -std=c17 -Wall -Wextra\n" > Makevars.qa
+            R_MAKEVARS_USER="$QA_ER7_WORK/Makevars.qa" PKG_LIBS="$QA_ER7_WORK/target-abi/release/libfhirbuild_er7_qa_ffi.a -ldl -lpthread -lm -lrt -lutil" R CMD SHLIB -o er7qa.so bridge.c
+            R CMD INSTALL "$VIEWS"
+            R CMD INSTALL "$SRC"
+          '
+          runner="$work/target-cli/release/fhirbuild-er7"
+          dll="$work/er7qa.so"
+          echo "QA_ER7_RUNNER=$runner" >> "$GITHUB_ENV"
+          echo "QA_ER7_RUNNER_SHA=$(sha256sum "$runner" | cut -d" " -f1)" >> "$GITHUB_ENV"
+          echo "QA_ER7_DLL=$dll" >> "$GITHUB_ENV"
+          echo "QA_ER7_DLL_SHA=$(sha256sum "$dll" | cut -d" " -f1)" >> "$GITHUB_ENV"
+      - name: Exact parity in-process versus existing single and framed batch APIs offline
+        run: |
+          set -euo pipefail
+          run_offline() {
+            sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" QA_ER7_RUNNER="$QA_ER7_RUNNER" QA_ER7_RUNNER_SHA="$QA_ER7_RUNNER_SHA" QA_ER7_DLL="$QA_ER7_DLL" QA_ER7_DLL_SHA="$QA_ER7_DLL_SHA" Rscript "$@"
+          }
+          run_offline tools/qa-er7-rcall/benchmark.R internal "$QA_ER7_WORK/internal.rds"
+          run_offline tools/qa-er7-rcall/benchmark.R single "$QA_ER7_WORK/single.rds"
+          run_offline tools/qa-er7-rcall/benchmark.R batch "$QA_ER7_WORK/batch.rds"
+          run_offline tools/qa-er7-rcall/compare.R "$QA_ER7_WORK/internal.rds" "$QA_ER7_WORK/single.rds" "$QA_ER7_WORK/batch.rds"
+          rm -f "$QA_ER7_WORK/"*.rds
