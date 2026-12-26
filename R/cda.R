@@ -23,7 +23,14 @@ build_cda_archive <- function(document, target = "4.0.1") {
   # excludes DTDs, entities, comments and CDATA in this narrow archive contract.
   # No UTF-16/32, alternate encodings, NUL obfuscation or processing instructions.
   if (grepl("<!", txt, fixed = TRUE)) cda_error("markup_declaration_forbidden")
-  header <- regexpr("^\\s*<\\?xml[^?]*\\?>", txt, perl = TRUE)
+  # A declaration has mandatory whitespace after xml and version first.
+  # xml-stylesheet is a processing instruction, never a declaration.
+  declaration_pattern <- paste0("^<\\?xml[[:space:]]+version[[:space:]]*=",
+    "[[:space:]]*(['\"])1\\.0\\1",
+    "([[:space:]]+encoding[[:space:]]*=[[:space:]]*(['\"])[A-Za-z][A-Za-z0-9._-]*\\3)?",
+    "([[:space:]]+standalone[[:space:]]*=[[:space:]]*(['\"])(yes|no)\\5)?",
+    "[[:space:]]*\\?>")
+  header <- regexpr(declaration_pattern, txt, perl = TRUE)
   if (header[[1L]] > 0L) {
     declaration <- regmatches(txt, header)
     if (grepl("encoding", declaration, ignore.case = TRUE) &&
