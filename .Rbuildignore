@@ -8,3 +8,5 @@
 ^\.gitignore$
 ^docs$
 ^rust$
+^cran-comments\.md$
+^CRAN-PREFLIGHT\.md$
