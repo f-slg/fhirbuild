@@ -38,12 +38,14 @@ jobs:
           git -C "$core" checkout --detach FETCH_HEAD
           test "$(git -C "$core" rev-parse HEAD)" = "05c2a73b8d82678a2fbaabf9ca66baee63d4e351"
           Rscript -e 'cat(paste0("FHIRBUILD_CORE_SOURCE=",normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"fhircore-candidate"),winslash="/"),"\n"),file=Sys.getenv("GITHUB_ENV"),append=TRUE)'
-      - uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          extra-packages: any::rcmdcheck, any::testthat, any::digest, any::xml2, local::${{ env.FHIRBUILD_CORE_SOURCE }}
-          dependencies: '"hard"'
-          needs: check
-          cache: 'false'
+      - name: Install declared public dependencies and pinned local core
+        shell: Rscript {0}
+        run: |
+          needed <- c("rcmdcheck","testthat","digest","xml2","jsonlite","fhirviews")
+          install.packages(needed)
+          stopifnot(all(vapply(needed,requireNamespace,logical(1),quietly=TRUE)))
+          install.packages(Sys.getenv("FHIRBUILD_CORE_SOURCE"),repos=NULL,type="source")
+          stopifnot(requireNamespace("fhircore",quietly=TRUE))
       - name: Verify installed exact local core source
         shell: Rscript {0}
         run: |
