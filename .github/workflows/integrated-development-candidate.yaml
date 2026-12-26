@@ -1,0 +1,129 @@
+name: Integrated development candidate (exact dependencies)
+on:
+  push:
+    branches: ['candidate/integrated-development-0.3']
+    paths: ['R/**','NAMESPACE','DESCRIPTION','tests/**','man/**','rust/**','tools/**','.github/workflows/integrated-development-candidate.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: integrated-development-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ['1.0.2','3.0.2','4.0.1','4.3.0','5.0.0','6.0.0-snapshot1','integration']
+    env:
+      FHIRBUILD_CORE_SHA: 970ca940f6e3b1ba58de8722de98bbb8967b83da
+      FHIRBUILD_CANDIDATE_SHA: 48e607453a0512864ef0a8245976af014c448962
+      FHIRBUILD_LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install exact verified core and strict row engine candidates
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          core="$RUNNER_TEMP/core-candidate"
+          views="$RUNNER_TEMP/views-candidate"
+          fetch_exact "$core" https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          fetch_exact "$views" https://github.com/f-slg/fhirviews.git "$FHIRBUILD_CANDIDATE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","testthat","xml2","fhirviews"))'
+          R CMD INSTALL "$core"
+          R CMD INSTALL "$views"
+          R CMD INSTALL .
+          Rscript -e 'stopifnot(as.character(packageVersion("fhircore"))=="0.0.0.9000",as.character(packageVersion("fhirviews"))=="0.6.0.9000",nrow(fhirviews::fhir_mapping_resources())==143L,as.character(packageVersion("fhirbuild"))=="0.3.0.9000")'
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+          echo "FHIRBUILD_INSTALLED_CANDIDATE_SHA=$(git -C "$views" rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Verify exact official model bytes using central extraction and archive locks
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          lane=os.environ["FHIRBUILD_LANE"]
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              locks={r["version"]:r for r in csv.DictReader(f)}
+          versions=["4.0.1","5.0.0"] if lane=="integration" else [lane]
+          for version in versions:
+              root=pathlib.Path(os.environ["RUNNER_TEMP"])/("model-"+version)
+              root.mkdir()
+              archive=root/"model.tgz"
+              package=PACKAGES[version]
+              subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{version}","-o",str(archive)],check=True)
+              with archive.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==locks[version]["archive_sha256"]
+              dest=root/"model"
+              dest.mkdir()
+              extract_selected(archive,dest)
+              archive.unlink()
+              with open(os.environ["GITHUB_ENV"],"a") as f:
+                  if lane!="integration":
+                      f.write(f"FHIRBUILD_MODERN_DIRECTORY={dest}\n")
+                      f.write(f"FHIRBUILD_MODERN_VERSION={version}\n")
+                      if version=="5.0.0":
+                          f.write(f"FHIRBUILD_R5_INSPECTION_DIRECTORY={dest}\n")
+                  elif version=="4.0.1":
+                      f.write(f"QA_R4_DIR={dest}\n")
+                      f.write(f"FHIRBUILD_CORE_DIRECTORY={dest}\n")
+                  else:
+                      f.write(f"QA_R5_DIR={dest}\n")
+          PY
+      - name: Exercise exact edition all-resource and targeted structural tests offline
+        if: matrix.lane != 'integration'
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" \
+            FHIRBUILD_CORE_SHA="$FHIRBUILD_CORE_SHA" \
+            FHIRBUILD_MODERN_VERSION="$FHIRBUILD_MODERN_VERSION" \
+            FHIRBUILD_MODERN_DIRECTORY="$FHIRBUILD_MODERN_DIRECTORY" \
+            FHIRBUILD_R5_INSPECTION_DIRECTORY="${FHIRBUILD_R5_INSPECTION_DIRECTORY:-}" \
+            Rscript -e 'library(fhirbuild); library(testthat); filter <- if(Sys.getenv("FHIRBUILD_MODERN_VERSION")=="5.0.0") "modern-release-inspector|r5-(all|datatype|targeted)-inspector" else "modern-release-inspector"; test_dir("tests/testthat",filter=filter,stop_on_failure=TRUE,reporter="summary")'
+      - name: Build exact locked native runner (not part of R package)
+        if: matrix.lane == 'integration'
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path rust/er7/Cargo.toml
+          cargo build --locked --release --manifest-path rust/er7/Cargo.toml --bin fhirbuild-er7
+          runner="$GITHUB_WORKSPACE/rust/er7/target/release/fhirbuild-er7"
+          sha256sum "$runner"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" python3 rust/er7/tests/adt_cli.py "$runner"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" python3 rust/er7/tests/adt_batch_cli.py "$runner"
+          echo "FHIRBUILD_NATIVE_RUNNER=$runner" >> "$GITHUB_ENV"
+      - name: Run reviewed semantic conversion suite and integrated R4 graph, container, native parity smoke offline
+        if: matrix.lane == 'integration'
+        run: |
+          set -euo pipefail
+          host_netns="$(readlink /proc/self/ns/net)"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" \
+            QA_HOST_NETNS="$host_netns" QA_EXPECT_UID="$(id -u)" QA_R4_DIR="$QA_R4_DIR" QA_R5_DIR="$QA_R5_DIR" \
+            FHIRBUILD_CORE_SHA="$FHIRBUILD_CORE_SHA" \
+            Rscript tools/semantic-r4-r5.R
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" \
+            FHIRBUILD_CORE_SHA="$FHIRBUILD_CORE_SHA" FHIRBUILD_CORE_DIRECTORY="$FHIRBUILD_CORE_DIRECTORY" \
+            FHIRBUILD_EXPECT_CANDIDATE=true FHIRBUILD_CANDIDATE_SHA="$FHIRBUILD_CANDIDATE_SHA" \
+            FHIRBUILD_INSTALLED_CANDIDATE_SHA="$FHIRBUILD_INSTALLED_CANDIDATE_SHA" \
+            FHIRBUILD_NATIVE_RUNNER="$FHIRBUILD_NATIVE_RUNNER" FHIRBUILD_BATCH_SMOKE=true \
+            Rscript -e 'library(fhirbuild); library(testthat); test_dir("tests/testthat",filter="^(graph|history-reference|parameters|candidate|hl7v2.*|cda|v3-iti44)$",stop_on_failure=TRUE,reporter="summary")'
+      - name: Ordinary R source packaging check without optional external runner/model fixtures
+        if: matrix.lane == 'integration'
+        run: |
+          set -euo pipefail
+          env -u FHIRBUILD_CORE_SHA -u FHIRBUILD_CORE_DIRECTORY -u FHIRBUILD_NATIVE_RUNNER -u QA_R4_DIR -u QA_R5_DIR R CMD build .
+          env -u FHIRBUILD_CORE_SHA -u FHIRBUILD_CORE_DIRECTORY -u FHIRBUILD_NATIVE_RUNNER -u QA_R4_DIR -u QA_R5_DIR R CMD check --no-manual fhirbuild_0.3.0.9000.tar.gz
