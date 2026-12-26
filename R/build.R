@@ -136,7 +136,42 @@ resource_keys <- function(resources, types) {
   keys
 }
 
-inspect_resource <- function(resource, key, types, key_index, policy) {
+# Versioned relative references have identity Type/id/_history/version. A
+# logical resource match is insufficient: only its explicit meta.versionId
+# can establish that exact local version. Use the installed R4 engine's
+# public StructureDefinition-derived field help to admit a literal only when
+# its actual (including contained) resource/path is a unique Reference and
+# the referenced type is allowed. Older engines lacking this help fail closed.
+history_pattern <- "^[A-Z][A-Za-z0-9]*/[A-Za-z0-9.-]{1,64}/_history/[A-Za-z0-9.-]{1,64}$"
+
+history_reference_verified <- function(resource_type, path, target, types, cache) {
+  if (!resource_type %in% types || !grepl(history_pattern, target) ||
+      !endsWith(path, ".reference")) return(FALSE)
+  target_type <- sub("/.*$", "", target)
+  if (!target_type %in% types) return(FALSE)
+  parent <- sub("[.]reference$", "", path)
+  parent <- gsub("\\[[0-9]+\\]", "[0]", parent)
+  depth <- lengths(strsplit(parent, ".", fixed = TRUE)) - 1L
+  if (depth < 0L || depth > 5L) return(FALSE)
+  cache_key <- paste(resource_type, depth, sep = "|")
+  if (!exists(cache_key, envir = cache, inherits = FALSE)) {
+    fields <- tryCatch({
+      helper <- getExportedValue("fhirviews", "fhir_mapping_fields")
+      helper(resource_type, depth = depth)
+    }, error = function(e) NULL)
+    assign(cache_key, fields, envir = cache)
+  }
+  fields <- get(cache_key, envir = cache, inherits = FALSE)
+  if (!is.data.frame(fields) || !all(c("field","type","references") %in% names(fields)))
+    return(FALSE)
+  hits <- which(fields$field == parent & fields$type == "Reference")
+  if (length(hits) != 1L || is.na(fields$references[hits])) return(FALSE)
+  allowed <- trimws(strsplit(fields$references[hits], ",", fixed = TRUE)[[1L]])
+  target_type %in% allowed || "Resource" %in% allowed
+}
+
+inspect_resource <- function(resource, key, types, key_index, version_index,
+                             history_cache, policy) {
   contained <- resource[["contained"]]
   local_ids <- if (length(contained)) {
     vapply(contained, function(child) {
@@ -177,10 +212,30 @@ inspect_resource <- function(resource, key, types, key_index, policy) {
     refs$resolved_key[fragment_local] <- paste0(key, refs$target[fragment_local])
   }
   refs$resolved_key[containing] <- key
-  # A fragment cannot be external to its host. Never permit unresolved local
-  # fragments, unsupported relative history targets, or arbitrary URN schemes.
+  # Admit a versioned target only at a verified R4 Reference path. Select
+  # the real resource context: never apply the host schema to a contained child.
+  for (i in which(grepl(history_pattern, refs$target))) {
+    context_type <- resource[["resourceType"]]
+    path <- refs$path[[i]]
+    if (refs$context[[i]] != key) {
+      child_id <- substring(refs$context[[i]], nchar(key) + 2L)
+      child <- match(child_id, local_ids)
+      if (is.na(child)) next
+      context_type <- contained[[child]][["resourceType"]]
+      prefix <- paste0("contained[", child - 1L, "].")
+      if (!startsWith(path, prefix)) next
+      path <- substring(path, nchar(prefix) + 1L)
+    }
+    if (!history_reference_verified(context_type, path, refs$target[[i]],
+                                    types, history_cache)) next
+    exact <- exists(refs$target[[i]], envir = version_index, inherits = FALSE)
+    refs$resolution[[i]] <- if (exact) "history_local" else "history_missing"
+    if (exact) refs$resolved_key[[i]] <- refs$target[[i]]
+  }
+  # A fragment cannot be external to its host. Never permit unsupported
+  # paths/types, unresolved local fragments or arbitrary URN schemes.
   bad <- refs$resolution == "unsupported" |
-    (refs$resolution %in% c("missing", "external") & policy == "closed")
+    (refs$resolution %in% c("missing", "external", "history_missing") & policy == "closed")
   if (any(bad)) {
     fail(paste0("Graph has ", sum(bad),
                 " unresolved or unsupported literal reference(s)."),
@@ -196,9 +251,19 @@ inspect_graph <- function(resources, policy) {
   # Build one hash index for the whole graph, avoiding repeated scans per row.
   key_index <- new.env(hash = TRUE, parent = emptyenv())
   for (key in keys) assign(key, TRUE, envir = key_index)
+  version_index <- new.env(hash = TRUE, parent = emptyenv())
+  history_cache <- new.env(hash = TRUE, parent = emptyenv())
+  for (i in seq_along(resources)) {
+    version <- resources[[i]][["meta"]][["versionId"]]
+    if (is_scalar_text(version) && grepl("^[A-Za-z0-9.-]{1,64}$", version)) {
+      assign(paste(keys[[i]], "_history", version, sep = "/"), TRUE,
+             envir = version_index)
+    }
+  }
   refs <- if (length(resources)) {
     do.call(rbind, lapply(seq_along(resources), function(i) {
-      inspect_resource(resources[[i]], keys[[i]], types, key_index, policy)
+      inspect_resource(resources[[i]], keys[[i]], types, key_index, version_index,
+                       history_cache, policy)
     }))
   } else empty_references()
   row.names(refs) <- NULL
