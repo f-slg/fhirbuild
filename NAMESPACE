@@ -24,3 +24,8 @@ export(build_cda_archive)
 export(build_v3_patient_add)
 
 export(build_parameters)
+
+export(build_release_inspect)
+export(build_r5_inspect)
+export(build_semantic_r4_r5)
+export(build_hl7v2_batch)
