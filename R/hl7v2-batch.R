@@ -181,7 +181,9 @@ build_hl7v2_batch <- function(messages, runner, runner_sha256,
   if (!is_scalar_text(runner) || !file.exists(runner) || dir.exists(runner) ||
       file.access(runner,1L)!=0L) hl7v2_error("runner_unavailable")
   if (!requireNamespace("digest",quietly=TRUE)) hl7v2_error("optional_dependency_unavailable")
-  if (.Platform$OS.type!="unix" || !file.exists("/bin/sh"))
+  windows <- identical(.Platform$OS.type,"windows")
+  if (windows) hl7v2_windows_require(runner,runner_sha256)
+  else if (.Platform$OS.type!="unix" || !file.exists("/bin/sh"))
     hl7v2_error("runner_platform_unsupported")
   exe <- tryCatch(normalizePath(runner,mustWork=TRUE),
                   error=function(e) hl7v2_error("runner_unavailable"))
@@ -190,11 +192,12 @@ build_hl7v2_batch <- function(messages, runner, runner_sha256,
   on.exit(unlink(folder,recursive=TRUE),add=TRUE)
   size <- file.info(exe)$size
   if (is.na(size) || size<=0L || size>64*1024^2) hl7v2_error("runner_size")
-  binary <- file.path(folder,"runner")
-  if (!file.copy(exe,binary,overwrite=FALSE) || !Sys.chmod(binary,"0700"))
+  binary <- file.path(folder,if(windows) "runner.exe" else "runner")
+  if (!file.copy(exe,binary,overwrite=FALSE) || (!windows && !Sys.chmod(binary,"0700")))
     hl7v2_error("runner_unavailable")
   actual <- digest::digest(binary,file=TRUE,algo="sha256")
   if (!identical(actual,runner_sha256)) hl7v2_error("runner_hash_mismatch")
+  if (windows) hl7v2_windows_pe(binary)
   digests <- vapply(bytes,function(x)
     digest::digest(x,algo="sha256",serialize=FALSE),character(1))
   input <- file.path(folder,"input")
@@ -202,12 +205,17 @@ build_hl7v2_batch <- function(messages, runner, runner_sha256,
   errors <- file.path(folder,"error")
   status <- tryCatch({
     .adt_batch_write_input(bytes,input)
-    if (!Sys.chmod(input,"0600")) hl7v2_error("local_io")
-    suppressWarnings(system2("/bin/sh",
+    if (!windows && !Sys.chmod(input,"0600")) hl7v2_error("local_io")
+    if (windows) hl7v2_windows_run(binary,"--batch-v1",input,output,errors,60L,
+                                  .adt_batch_max_output,"runner_batch_output_limit")
+    else suppressWarnings(system2("/bin/sh",
       args=c("-c",shQuote('ulimit -f 65536 || exit 125; exec "$1" --batch-v1'),
              "fhirbuild-runner",shQuote(binary)),
       stdin=input,stdout=output,stderr=errors,timeout=60L))
-  },error=function(e) hl7v2_error("runner_batch_failed"))
+  },error=function(e) {
+    if (inherits(e,"fhirbuild_hl7v2_error")) stop(e)
+    hl7v2_error("runner_batch_failed")
+  })
   if (!identical(as.integer(status),0L)) {
     if (identical(as.integer(status),124L)) hl7v2_error("runner_timeout")
     if (identical(as.integer(status),125L)) hl7v2_error("runner_limit_unavailable")
