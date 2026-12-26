@@ -26,7 +26,7 @@ test_that("known R5 complete structural-subset fixtures are opt-in only", {
     preview <- build_r5_inspect(model, fixture, preview=TRUE)
     expect_identical(preview$resource, fixture)
     expect_identical(preview$resource_type, fixture$resourceType)
-    expect_match(preview$definition_fingerprint, "^[a-f0-9]{64}$")
+    expect_match(preview$definition_fingerprint, "^sha256:[a-f0-9]{64}$")
   }
 })
 
@@ -132,7 +132,8 @@ test_that("all 158 R5 types are inspected, missing required fields reject, unkno
     probe <- list(resourceType=type,id="DEMO-systematic")
     minimal <- build_r5_inspect(model,probe,preview=TRUE)
     expect_identical(minimal$resource_type,type)
-    expect_match(minimal$definition_fingerprint,"^[a-f0-9]{64}$")
+    expect_match(minimal$definition_fingerprint,"^sha256:[a-f0-9]{64}$")
+    expect_identical(minimal$definition_fingerprint,metadata$fingerprint)
     if (length(root_required)) {
       expect_identical(minimal$status,"rejected",info=type)
       expect_identical(minimal$diagnostics$code,"minimum_cardinality",info=type)
@@ -178,7 +179,7 @@ test_that("all 158 R5 types are inspected, missing required fields reject, unkno
   result <- do.call(rbind,report)
   # Evidence in plain CI log, not a redistributed schema or FHIR instances.
   cat("\nR5 exact catalog systematic probes (not valid or complete resources):\n")
-  print(result,row.names=FALSE,max=2000)
+  write.table(result, file="", sep=",", row.names=FALSE, quote=TRUE)
   cat("\nR5 distinct types inspected:",nrow(result),"\n")
   print(table(result$id_only)); print(table(result$required_complex_probe)); print(table(result$generated_probe))
   expect_equal(sum(result$unknown_element=="rejected"),158L)
