@@ -1,96 +1,23 @@
-# fhirbuild
+# fhirbuild — resumen en español
 
-> **Candidato integrado 0.2.0.9000 (sin publicar).** Consulta [alcance y evidencia](docs/INTEGRATED-CANDIDATE.md). La API tabular R4 permanece intacta; los adaptadores sintéticos no constituyen conversión universal ni validación clínica.
+**Candidato integrado 0.2.0.9000, sin publicar.** [Documentación detallada y ejemplos ejecutables (inglés)](README.md) · [Evidencia integrada](docs/INTEGRATED-CANDIDATE.md) · [PR #2, borrador](https://github.com/f-slg/fhirbuild/pull/2)
 
-**Construcción de recursos HL7 FHIR R4 vinculados, a partir de mapeos
-tabulares explícitos; comprobación del grafo y preparación de artefactos
-locales de interoperabilidad.**
+fhirbuild es un paquete R para construcción explícita y local de recursos FHIR, experimentos de interoperabilidad sintéticos y preparación de grafos para análisis. Usa **fhirviews** para construcción tabular R4 y **fhircore** para el catálogo central y elementos de modelos exactos. **fhiretl** consume resultados locales y **fhirstack** verifica compatibilidad del ecosistema. No es un servidor, un convertidor universal ni un validador clínico.
 
-[English](README.md) · [Hoja de ruta](ROADMAP.md)
+## Cobertura verificada por capa
 
-> Candidato de compatibilidad en desarrollo (0.1.0.9001, no fusionado). Todavía no publicado en CRAN ni
-> certificado para uso clínico. No ejecuta ninguna transacción remota.
+- R4 tabular: siete tipos en la edición publicada de fhirviews; 143 en el candidato PR49 (19 verificados aguas arriba, 124 generales). No significa que todos los perfiles clínicos estén validados.
+- Modelos: 776 pares recurso-versión introspectados entre DSTU2, STU3, R4, R4B, R5 y R6 snapshot. No son 776 constructores.
+- Construcción estructural sintética: seis tipos en R4/R5 (Patient, Observation, Encounter, Immunization, Organization, DiagnosticReport); dos tipos con campos más limitados en DSTU2/STU3/R4B/R6 snapshot. R6 es experimental.
+- HL7 v2.5.1: ADT A01/A04 sintético mediante ejecutable local Rust con límites y verificación de hashes.
+- V3: una interacción sintética ITI-44 Add, sin fusión de identidad o registro real.
+- CDA R2: archivo opaco DocumentReference/Binary, sin reconstrucción semántica ni transferencia de firma.
+- DSTU1: inspector primitivo Patient con el Profile histórico original fijado por SHA, no constructor moderno.
 
-## Ecosistema
+Los ejemplos del README principal incluyen instalación exacta en biblioteca aislada, grafos R4, construcción por modelo, diferencias entre versiones, ADT nativo, V3 ITI-44, CDA y DSTU1. Las APIs no descargan modelos ni instalan dependencias automáticamente. No incorporar datos de pacientes. Los campos o tipos desconocidos se rechazan; la salida no permisiva no devuelve recursos parciales. Los registros de pérdidas, preservación y diagnósticos no prueban equivalencia clínica.
 
-- **fhirviews**: cliente FHIR, extracción y análisis mediante SQL on FHIR,
-  y motor de construcción publicado.
-- **fhirbuild**: mapeos entre tablas, recursos vinculados, verificación de
-  identidades y referencias y preparación local de Bundles.
-- **fhiretl**: orquestación de flujos de datos, lotes y trazabilidad operativa.
+## Evidencia y limitaciones
 
-No se duplica el motor de fhirviews. Las definiciones de vista son
-proyecciones, no transformaciones invertibles: la construcción requiere un
-mapeo explícito.
+[CI integrada](https://github.com/f-slg/fhirbuild/actions/runs/51978471315): 8.451 ejecuciones de aserciones acumuladas en dos carriles (no son 8.451 pruebas únicas); ambos R CMD check con cero errores, advertencias o notas. Rust, ADT, V3, CDA, DSTU1 y modelos reales exactos fueron ejercitados. Las pruebas de metadatos y los benchmarks sintéticos anteriores son evidencia separada. Falta validación independiente de perfiles, terminología, invariantes, resolución real de referencias, gobernanza, seguridad operativa, privacidad y aceptación institucional. No publicar ni desplegar automáticamente.
 
-## Inicio rápido (datos ficticios)
-
-```r
-install.packages("fhirviews")
-install.packages("remotes")
-remotes::install_github("f-slg/fhirbuild")
-library(fhirbuild)
-
-pacientes <- build_source(
-  data.frame(id_persona = "demo-p1"),
-  build_mapping("Patient", fields = c(id = "id_persona"))
-)
-
-observaciones <- build_source(
-  data.frame(id_registro = "demo-o1", id_persona = "demo-p1",
-             peso = "72.00"),
-  build_mapping("Observation",
-    fields = c(id = "id_registro",
-      "subject.reference" = "id_persona",
-      "valueQuantity.value" = "peso"),
-    constants = list(status = "final",
-      "code.coding[0].system" = "http://loinc.org",
-      "code.coding[0].code" = "29463-7",
-      "valueQuantity.unit" = "kg"),
-    references = c("subject.reference" = "Patient"))
-)
-
-grafo <- build_graph(list(pacientes = pacientes,
-                         observaciones = observaciones))
-build_manifest(grafo)
-build_bundle_json(grafo, base_url = "https://example.invalid/fhir")
-build_write(grafo, "demo.ndjson")
-```
-
-La cobertura se descubre en la instalación de fhirviews, sin duplicar su
-motor. Con 0.5.1 publicado, se conservan siete tipos (`legacy`). Con el
-candidato de desarrollo 0.7 ([PR #49](https://github.com/f-slg/fhirviews/pull/49))
-fhirviews declara **143 tipos R4**: **19 `verified`** (ejemplo SQL y validación
-HAPI aguas arriba) y **124 `general`** (comprobación estructural y ejemplos
-oficiales donde disponibles). Bundle, Parameters y Binary no son constructores
-por filas. Esto no acredita validación clínica independiente de los 143 tipos.
-
-Consulta `build_capabilities()`; en el candidato también están disponibles
-`build_fields()`, `build_codes()` y `build_check()`. El flujo CI específico
-instala y comprueba el SHA exacto `672ada20e29a878cd34ea05a5efcc4d6674c1f09`
-y ejecuta R CMD check. No fusiona ni registra 0.7 en CRAN.
-
-Comprueba identidades repetidas entre tablas, referencias literales relativas
-y fragmentos contained dentro de cada recurso anfitrión cuando el motor los admite. Conserva el orden y los decimales
-serializados cuando se dispone de su representación original.
-
-El ejemplo y las pruebas usan exclusivamente datos ficticios.
-La política por defecto rechaza referencias sin resolver.
-La política explícita `allow_external` deja constancia de referencias
-relativas ausentes o HTTP(S) externas sin resolverlas ni acceder a ellas.
-
-Los Bundles no vacíos requieren una raíz RESTful explícita para generar
-identidades fullUrl no versionadas; el ejemplo usa un dominio reservado.
-No se accede a ese dominio.
-
-El Bundle de tipo `transaction` es una previsualización con solicitudes
-PUT, que **podrían reemplazar recursos** si se enviaran a un servidor.
-El paquete no los envía ni sustituye la comprobación adicional de los
-perfiles clínicos, las terminologías o la autorización del servidor.
-
-La conversión nativa HL7 v2 hacia R4 y R6 es una meta nueva, con fases,
-contrato de pérdida explícita y experimentación de Rust en [ADR-001](docs/ADR-001-hl7v2-r4-r6.md).
-Todavía no es funcionalidad implantada.
-
-Consulte los criterios y las limitaciones de la [hoja de ruta](ROADMAP.md).
-No publique registros clínicos reales o credenciales en issues. Licencia MIT.
+Autor: Ronald Fabricio Salas Guerrero · [ORCID](https://orcid.org/0000-0001-5077-1522) · código original MIT. FHIR y HL7 son estándares de HL7 International; no implican aval ni certificación.
