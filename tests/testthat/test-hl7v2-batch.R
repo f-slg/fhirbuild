@@ -9,7 +9,7 @@ batch_fixture <- function(i,event=if(i%%2L) "A01" else "A04") {
   ),collapse="\r"),"\r")
 }
 batch_runner <- function() {
-  skip_if(.Platform$OS.type!="unix","native batch is Unix-only")
+  skip_if(!.Platform$OS.type %in% c("unix","windows"),"native batch platform not supported")
   skip_if_not_installed("digest")
   runner <- Sys.getenv("FHIRBUILD_NATIVE_RUNNER")
   skip_if(!nzchar(runner),"explicit native runner required")
@@ -119,6 +119,12 @@ test_that("batch validates scope, bounds, pin and exact binary output contracts 
     c(charToRaw("FBADT-RESULT-V1\n"),u32(count),as.raw(status),hex(hash),u32(len),data)
   }
   execute <- function(output,msg=a,extra=character()) {
+    if (.Platform$OS.type=="windows") {
+      mode <- if(identical(extra,"exit 124")) "exit124" else
+        if(length(extra)) "stderr-nul" else ""
+      return(windows_faulty_runner(output,mode,fn=function(exe,sha)
+        batch_code(build_hl7v2_batch(list(msg),exe,sha))))
+    }
     writeBin(output,payload_file)
     writeLines(c("#!/bin/sh",extra,paste("cat",shQuote(payload_file))),fake)
     Sys.chmod(fake,"0700")
