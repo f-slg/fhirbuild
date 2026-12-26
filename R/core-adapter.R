@@ -1,5 +1,5 @@
 # Optional candidate integration. No duplicate model parsing in this path.
-core_model_candidate <- "f6ba4d1fa2f8c6d10eb9d6bae46d33879b669fb8"
+core_model_candidate <- "f365f960561363510bad85a16ceb0d94a03050cb"
 
 assert_core_candidate <- function(candidate_sha) {
   if (!is_scalar_text(candidate_sha) || !identical(candidate_sha, core_model_candidate))
