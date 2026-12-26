@@ -1,7 +1,7 @@
 Package: fhirbuild
 Type: Package
 Title: Build and Inspect HL7 FHIR Interoperability Workflows
-Version: 0.2.0.9000
+Version: 0.2.0
 Authors@R: person("Ronald Fabricio", "Salas Guerrero",
     email = "fabriciosalasguerrero@gmail.com",
     role = c("aut", "cre", "cph"),
@@ -14,6 +14,11 @@ Description: Builds linked HL7 FHIR R4 resources from explicitly mapped
     inspect versioned base resource model metadata, assemble a restricted
     synthetic subset, and translate or archive explicitly scoped synthetic
     HL7 v2, V3 and CDA inputs. These are not clinical validators.
+    Optional shared-model functions use 'fhircore', a separately installed
+    development package obtainable from <https://github.com/f-slg/fhircore>.
+    The optional native demonstration requires a separately compiled,
+    trusted local runner; the package does not ship or build it, download
+    models or execute network requests during installation or checking.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1.0)
