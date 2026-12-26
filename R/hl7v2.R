@@ -76,7 +76,8 @@ hl7v2_validate <- function(out, adapter, input_sha256) {
       if (!is.list(x) || !is.null(names(x)) || length(x) != 1L ||
           !hl7v2_object(x[[1L]], c("family", "given")) ||
           !is_scalar_text(x[[1L]]$family) || !startsWith(x[[1L]]$family, "Demo") ||
-          !is.list(x[[1L]]$given) || length(x[[1L]]$given) != 1L ||
+          !is.list(x[[1L]]$given) || !is.null(names(x[[1L]]$given)) ||
+          length(x[[1L]]$given) != 1L ||
           !is_scalar_text(x[[1L]]$given[[1L]]) ||
           !startsWith(x[[1L]]$given[[1L]], "Demo")) return(FALSE)
     }
@@ -149,6 +150,33 @@ hl7v2_source_check <- function(bytes, parsed) {
       p <- parsed$bundle$entry[[1L]]$resource
       e <- parsed$bundle$entry[[2L]]$resource
       ident <- function(x) strsplit(x, "^", fixed = TRUE)[[1L]][[1L]]
+      # Decode only the tokenizer's five supported literal separator escapes,
+      # once, with no recursive expansion.
+      decode <- function(x) {
+        z <- strsplit(enc2utf8(x), "", fixed = TRUE)[[1L]]
+        out <- character(); i <- 1L
+        esc <- c(F="|",S="^",R="~",T="&",E="\\")
+        while (i <= length(z)) {
+          if (identical(z[[i]], "\\")) {
+            if (i + 2L > length(z) || !identical(z[[i+2L]], "\\") ||
+                !z[[i+1L]] %in% names(esc)) stop("invalid escape")
+            out <- c(out, unname(esc[z[[i+1L]]]))
+            i <- i + 3L
+          } else {
+            out <- c(out,z[[i]])
+            i <- i + 1L
+          }
+        }
+        paste0(out,collapse="")
+      }
+      name <- at(pid,5L)
+      expected_name <- NULL
+      if (nzchar(name)) {
+        pieces <- strsplit(name,"^",fixed=TRUE)[[1L]]
+        if (length(pieces) != 2L) stop("unsupported name")
+        expected_name <- list(list(family=decode(pieces[[1L]]),
+                                   given=list(decode(pieces[[2L]]))))
+      }
       birth <- at(pid,7L)
       date <- if (nzchar(birth)) paste(substr(birth,1L,4L),substr(birth,5L,6L),
                                       substr(birth,7L,8L),sep="-") else NULL
@@ -161,6 +189,7 @@ hl7v2_source_check <- function(bytes, parsed) {
         c("planned","AMB") else character()
       identical(ident(at(pid,3L)), p$id) &&
         identical(ident(at(pv,19L)), e$id) &&
+        identical(expected_name,p$name) &&
         identical(date,p$birthDate) && identical(gender,p$gender) &&
         identical(expected, c(e$status,e$class$code))
     }
