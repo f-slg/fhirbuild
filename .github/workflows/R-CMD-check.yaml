@@ -37,7 +37,15 @@ jobs:
           git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git 05c2a73b8d82678a2fbaabf9ca66baee63d4e351
           git -C "$core" checkout --detach FETCH_HEAD
           test "$(git -C "$core" rev-parse HEAD)" = "05c2a73b8d82678a2fbaabf9ca66baee63d4e351"
-          Rscript -e 'cat(paste0("FHIRBUILD_CORE_SOURCE=",normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"fhircore-candidate"),winslash="/"),"\n"),file=Sys.getenv("GITHUB_ENV"),append=TRUE)'
+      - name: Record exact core path without shell path conversion
+        shell: Rscript {0}
+        run: |
+          cat(paste0("FHIRBUILD_CORE_SOURCE=",normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"fhircore-candidate"),winslash="/"),"\n"),file=Sys.getenv("GITHUB_ENV"),append=TRUE)
+      - name: Install Linux source compilation prerequisites for oldest R
+        if: matrix.os == 'ubuntu-latest' && matrix.r == '4.1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libnode-dev
       - name: Install declared public dependencies and pinned local core
         shell: Rscript {0}
         run: |
