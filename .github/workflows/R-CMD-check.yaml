@@ -40,7 +40,8 @@ jobs:
           Rscript -e 'cat(paste0("FHIRBUILD_CORE_SOURCE=",normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"fhircore-candidate"),winslash="/"),"\n"),file=Sys.getenv("GITHUB_ENV"),append=TRUE)'
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck, local::${{ env.FHIRBUILD_CORE_SOURCE }}
+          extra-packages: any::rcmdcheck, any::testthat, any::digest, any::xml2, local::${{ env.FHIRBUILD_CORE_SOURCE }}
+          dependencies: '"hard"'
           needs: check
           cache: 'false'
       - name: Verify installed exact local core source
