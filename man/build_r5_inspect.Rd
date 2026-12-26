@@ -1,7 +1,7 @@
 \name{build_r5_inspect}
 \alias{build_r5_inspect}
 \title{Inspect a bounded structural subset of any pinned R5 resource type}
-\usage{build_r5_inspect(model, resource, preview = FALSE)}
+\usage{build_r5_inspect(model, resource, preview = FALSE, datatypes = FALSE)}
 \arguments{
   \item{model}{An exact R5 \code{fhirbuild_core_model} opened with
     \code{build_core_model()} using the verified shared core candidate and a
@@ -9,6 +9,8 @@
   \item{resource}{A plain named R list containing exact \code{resourceType} and
     synthetic \code{id} beginning with DEMO-. Repeating elements are nonempty
     unnamed lists. Only synthetic inputs are intended. JSON text is not accepted.}
+  \item{datatypes}{Logical opt-in for nine explicitly scoped complex datatypes.
+    Requires the separately verified shared datatype candidate pin; no fallback.}
   \item{preview}{Logical opt-in. Return the unchanged input only when every
     encountered field is in the checked structural subset. Default FALSE.}
 }
@@ -26,7 +28,13 @@
   where the exact snapshot is unambiguous.
 }
 \details{
-  Complex datatypes, unresolved content reuse, profiled types, primitive
+  Without datatype mode, all complex datatypes remain unsupported. With datatype
+  mode, exact local metadata for Identifier, HumanName, Coding, CodeableConcept,
+  Period, Address, Reference, Quantity metadata and Attachment metadata are
+  inspected recursively. Reference requires a relative synthetic concrete type
+  and exact base target profiles; there is no resolution. Attachment data, URL,
+  size and hash and Quantity numeric value are not evaluated and are rejected
+  as unsupported. Other complex datatypes, unresolved content reuse, profiled types, primitive
   extension siblings, extensions, contained resources and precision-sensitive
   numeric types are fail-closed unsupported when supplied. Bounds are 256
   object fields, 100 array elements, 4096 total traversal nodes, depth 12,

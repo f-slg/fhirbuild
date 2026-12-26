@@ -1,0 +1,63 @@
+name: R5 pinned complex datatype inspector (synthetic)
+on:
+  push:
+    branches: ['experiment/r5-pinned-complex-inspector']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FHIRBUILD_CORE_SHA: 2f0f2f057db5df6dc1033d7ec4aacde3f3bf5653
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install stable fhirviews and exact shared core
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/core-candidate"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "$FHIRBUILD_CORE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","testthat","xml2","fhirviews")); stopifnot(as.character(packageVersion("fhirviews"))=="0.5.1")'
+          R CMD INSTALL "$core"
+          R CMD INSTALL .
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+      - name: Verify and safely extract the exact R5 archive in CI only
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          version="5.0.0"
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              lock=next(r for r in csv.DictReader(f) if r["version"]==version)
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"r5-inspector"
+          root.mkdir()
+          archive=root/"R5.tgz"
+          package=PACKAGES[version]
+          subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{version}","-o",str(archive)],check=True)
+          with archive.open("rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest()==lock["archive_sha256"]
+          dest=root/"model"
+          dest.mkdir()
+          extract_selected(archive,dest)
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write(f"FHIRBUILD_R5_INSPECTION_DIRECTORY={dest}\n")
+          PY
+      - name: Exercise complete synthetic fixtures and all exact R5 type probes offline
+        run: |
+          set -euo pipefail
+          test -n "$FHIRBUILD_R5_INSPECTION_DIRECTORY"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" \
+            FHIRBUILD_CORE_SHA="$FHIRBUILD_CORE_SHA" \
+            FHIRBUILD_R5_INSPECTION_DIRECTORY="$FHIRBUILD_R5_INSPECTION_DIRECTORY" \
+            Rscript -e 'library(fhirbuild); library(testthat); stopifnot(requireNamespace("fhircore",quietly=TRUE)); test_dir("tests/testthat",filter="r5-(all|datatype)-inspector", stop_on_failure=TRUE, reporter="summary")'

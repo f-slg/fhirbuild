@@ -68,7 +68,9 @@
 #' Inspect a plain synthetic R5 resource against a pinned local base snapshot.
 #' No output unless explicit structural-only preview is requested and every
 #' supplied supported field and required cardinality is checked.
-build_r5_inspect <- function(model, resource, preview = FALSE) {
+build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE) {
+  if (!is.logical(datatypes) || length(datatypes) != 1L || is.na(datatypes))
+    model_error("invalid_datatype_mode")
   if (!is.logical(preview) || length(preview) != 1L || is.na(preview))
     model_error("invalid_preview")
   if (!inherits(model, "fhirbuild_core_model") ||
@@ -79,6 +81,9 @@ build_r5_inspect <- function(model, resource, preview = FALSE) {
     model_error("unsupported_r5_model")
   # Reuse existing exact package/commit gates and the recorded model lock.
   assert_core_candidate(model$candidate_sha)
+  if (datatypes && (!identical(model$candidate_sha, core_datatype_candidate) ||
+      !all(c("core_model_datatypes", "core_model_datatype_elements") %in%
+           getNamespaceExports("fhircore")))) model_error("core_datatype_pin_required")
   locks <- utils::read.csv(system.file("extdata", "model-observed-packages.csv",
     package = "fhircore", mustWork = TRUE), stringsAsFactors = FALSE)
   pin <- locks$manifest_fingerprint[locks$version == "5.0.0"]
@@ -86,6 +91,10 @@ build_r5_inspect <- function(model, resource, preview = FALSE) {
     model_error("r5_manifest_pin_required")
   catalog <- build_core_catalog(model)
   type <- NA_character_
+  datatype_fingerprints <- stats::setNames(character(), character())
+  registered <- c("Identifier", "HumanName", "Coding", "CodeableConcept",
+                  "Quantity", "Reference", "Period", "Address", "Attachment")
+  datatype_catalog <- if (datatypes) fhircore::core_model_datatypes(model$handle) else NULL
   output <- function(status, code, path, checked, snapshot = NA_character_,
                      x = NULL, required_fields = character()) {
     list(version = "5.0.0", model_manifest = pin,
@@ -93,6 +102,7 @@ build_r5_inspect <- function(model, resource, preview = FALSE) {
          definition_fingerprint = snapshot,
          status = status, structural_checks_complete = identical(status, "supported_subset"),
          preview_requested = preview,
+         datatype_mode = datatypes, datatype_fingerprints = datatype_fingerprints,
          scope = "R5 base structural subset only; not clinical or FHIR conformance",
          diagnostics = data.frame(path = path, code = code, status = status,
                                   stringsAsFactors = FALSE),
@@ -141,27 +151,75 @@ build_r5_inspect <- function(model, resource, preview = FALSE) {
         reject("rejected", "text_budget", path)
     }
   }
-  direct <- function(parent) {
+  direct <- function(schema, parent, diagnostic) {
     prefix <- paste0(parent, ".")
-    d <- el[startsWith(el$path, prefix) &
-              !grepl(".", substring(el$path, nchar(prefix) + 1L), fixed=TRUE), , drop=FALSE]
+    d <- schema[startsWith(schema$path, prefix) &
+              !grepl(".", substring(schema$path, nchar(prefix) + 1L), fixed=TRUE), , drop=FALSE]
     keys <- substring(d$path, nchar(prefix) + 1L)
     if (!length(keys) || anyDuplicated(keys) || any(!is.na(d$slice_name)))
-      reject("unsupported", "ambiguous_snapshot_branch", parent)
+      reject("unsupported", "ambiguous_snapshot_branch", diagnostic)
     list(rows = d, keys = keys)
   }
-  walk <- function(obj, parent, depth) {
-    tick(parent, obj, depth)
-    if (!.r5_plain_object(obj)) reject("rejected", "plain_object_required", parent)
-    d <- direct(parent)$rows
+  # Complex datatype metadata comes exclusively from the shared candidate.
+  datatype_schema <- function(name, diagnostic) {
+    idx <- match(name, datatype_catalog$datatype)
+    if (is.na(idx) || isTRUE(datatype_catalog$abstract[[idx]]) ||
+        !identical(datatype_catalog$kind[[idx]], "complex-type"))
+      reject("unsupported", "base_datatype_unavailable", diagnostic)
+    dt <- fhircore::core_model_datatype_elements(model$handle, name)
+    if (!identical(dt$version, "5.0.0") || !identical(dt$datatype, name) ||
+        !identical(dt$kind, "complex-type") || !identical(dt$abstract, FALSE) ||
+        !identical(dt$canonical, paste0("http://hl7.org/fhir/StructureDefinition/", name)) ||
+        !identical(dt$manifest_fingerprint, pin) ||
+        !identical(dt$fingerprint, datatype_catalog$fingerprint[[idx]]) ||
+        !identical(dt$profile, "base_definition_only"))
+      model_error("r5_datatype_definition_mismatch")
+    datatype_fingerprints[[name]] <<- dt$fingerprint
+    dt$elements
+  }
+  # Only narrow checked relative synthetic Reference form. No identity matching
+  # or resolution, no profile guessing, no source-scope or server assertion.
+  check_reference <- function(one, targets, diagnostic) {
+    if (!.r5_plain_object(one))
+      reject("rejected", "plain_object_required", diagnostic)
+    ref <- one[["reference"]]
+    if (!.r5_text(ref) ||
+        !grepl("^[A-Z][A-Za-z0-9]*/DEMO-[A-Za-z0-9.-]{1,59}$", ref))
+      reject("unsupported", "reference_form_not_supported", diagnostic)
+    if ("identifier" %in% names(one))
+      reject("unsupported", "reference_identifier_not_evaluated", diagnostic)
+    target <- sub("/.*$", "", ref)
+    concrete <- catalog$resource_type[!catalog$abstract]
+    base <- "http://hl7.org/fhir/StructureDefinition/"
+    if (!target %in% concrete)
+      reject("rejected", "reference_target_mismatch", diagnostic)
+    if (!length(targets) || anyNA(targets) || any(!startsWith(targets, base)))
+      reject("unsupported", "reference_target_profile_not_evaluated", diagnostic)
+    allowed <- substring(targets, nchar(base) + 1L)
+    # Do not infer ancestry for abstract DomainResource or a custom profile.
+    if (any(!allowed %in% c(concrete, "Resource")))
+      reject("unsupported", "reference_target_profile_not_evaluated", diagnostic)
+    if (!target %in% allowed && !"Resource" %in% allowed)
+      reject("rejected", "reference_target_mismatch", diagnostic)
+    if ("type" %in% names(one)) {
+      declared <- one[["type"]]
+      if (!.r5_text(declared) || !declared %in% c(target, paste0(base,target)))
+        reject("rejected", "reference_type_mismatch", diagnostic)
+    }
+    invisible(TRUE)
+  }
+  walk <- function(obj, schema, parent, diagnostic, depth, datatype = NULL) {
+    tick(diagnostic, obj, depth)
+    if (!.r5_plain_object(obj)) reject("rejected", "plain_object_required", diagnostic)
+    d <- direct(schema, parent, diagnostic)$rows
     keys <- substring(d$path, nchar(parent) + 2L)
-    if (identical(parent, type)) required_fields <<- keys[d$min > 0L]
+    if (identical(diagnostic, type)) required_fields <<- keys[d$min > 0L]
     counts <- integer(nrow(d))
     for (key in names(obj)) {
       # Primitive extension siblings and dynamic datatype/contained content are
       # unsupported, not silently stripped or treated as ordinary primitives.
       if (startsWith(key, "_") || key %in% c("extension", "modifierExtension", "contained", "implicitRules"))
-        reject("unsupported", "extensions_contained_or_rules_not_evaluated", parent)
+        reject("unsupported", "extensions_contained_or_rules_not_evaluated", diagnostic)
       ix <- integer()
       chosen <- character()
       for (i in which(!d$choice & keys == key)) {
@@ -179,11 +237,17 @@ build_r5_inspect <- function(model, resource, preview = FALSE) {
           chosen <- c(chosen, ts[j])
         }
       }
-      if (!length(ix)) reject("rejected", "unknown_element", parent)
+      if (!length(ix)) reject("rejected", "unknown_element", diagnostic)
       if (length(ix) != 1L || length(chosen) != 1L)
-        reject("unsupported", "ambiguous_wire_name", parent)
+        reject("unsupported", "ambiguous_wire_name", diagnostic)
       i <- ix[[1L]]
-      path <- d$path[[i]]
+      path <- paste0(diagnostic, ".", keys[[i]])
+      schema_path <- d$path[[i]]
+      if (identical(datatype, "Attachment") && !key %in%
+          c("id","contentType","language","title","creation"))
+        reject("unsupported", "attachment_payload_not_evaluated", path)
+      if (identical(datatype, "Quantity") && !key %in% c("id","unit","system","code"))
+        reject("unsupported", "quantity_precision_not_evaluated", path)
       if (d$max[[i]] == "0") reject("rejected", "forbidden_element", path)
       # Reject unresolved reuse/contentReference and type profiles. Core retains
       # them rather than materializing a schema or interpreting a profile.
@@ -209,10 +273,18 @@ build_r5_inspect <- function(model, resource, preview = FALSE) {
       for (one in values) {
         tick(path, one, depth + 1L)
         if (identical(chosen, "BackboneElement")) {
-          walk(one, path, depth + 1L)
+          walk(one, schema, schema_path, path, depth + 1L)
         } else if (chosen %in% .r5_primitive_types) {
-          if (!isTRUE(.r5_primitive(one, chosen)))
+          # A Reference.type short relative URI was already checked against
+          # the exact reference target; preserve it unchanged.
+          if (!(identical(datatype, "Reference") && key == "type" && chosen == "uri") &&
+              !isTRUE(.r5_primitive(one, chosen)))
             reject("rejected", "primitive_subset_mismatch", path)
+        } else if (datatypes && chosen %in% registered) {
+          if (identical(chosen, "Reference"))
+            check_reference(one, d$target_profiles[[i]][[j]], path)
+          nested <- datatype_schema(chosen, path)
+          walk(one, nested, chosen, path, depth + 1L, datatype = chosen)
         } else {
           reject("unsupported", "complex_or_precision_sensitive_datatype", path)
         }
@@ -220,11 +292,12 @@ build_r5_inspect <- function(model, resource, preview = FALSE) {
       }
     }
     missing <- which(counts < d$min)
-    if (length(missing)) reject("rejected", "minimum_cardinality", d$path[[missing[[1L]]]])
+    if (length(missing)) reject("rejected", "minimum_cardinality",
+      paste0(diagnostic, ".", keys[[missing[[1L]]]]))
     invisible(TRUE)
   }
   tryCatch({
-    walk(resource[setdiff(names(resource), "resourceType")], type, 0L)
+    walk(resource[setdiff(names(resource), "resourceType")], el, type, type, 0L)
     output("supported_subset", "structural_subset_checked", type, checked,
            snapshot, resource, required_fields)
   }, fhirbuild_r5_inspection_error = function(e)
