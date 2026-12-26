@@ -36,7 +36,7 @@ assembly_additional_fields <- function(version, type) {
   base <- c("id","status","code","valueString")
   switch(version,
     "1.0.2"=c(base,"comments"),
-    "3.0.2"=c(base,"comment","valueBoolean","valueInteger"),
+    "3.0.2"=c(base,"comment","valueBoolean"),
     "4.3.0"=c(base,"valueBoolean","valueInteger"),
     "6.0.0-snapshot1"=c(base,"valueBoolean","valueInteger","organizer","statusReason"),
     character())
