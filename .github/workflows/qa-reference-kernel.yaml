@@ -1,0 +1,35 @@
+name: Controlled normalized reference kernel R C17 Rust benchmark
+on:
+  push:
+    branches: ['qa/reference-kernel-r-rust-c17']
+    paths: ['tools/reference-kernel/**','.github/workflows/qa-reference-kernel.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Compile bounded QA-only kernels
+        run: |
+          set -euo pipefail
+          gcc --version | head -1
+          rustc --version
+          clang --version | head -1
+          Rscript --version
+          lscpu | grep -E 'Model name|CPU\(s\):' || true
+          bin="$RUNNER_TEMP/reference-kernel"
+          mkdir "$bin"
+          gcc -std=c17 -O3 -DNDEBUG -Wall -Wextra -Werror tools/reference-kernel/resolve.c -o "$bin/resolve-c"
+          rustc --edition=2021 -C opt-level=3 tools/reference-kernel/resolve.rs -o "$bin/resolve-rust"
+          clang -std=c17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Wall -Wextra -Werror tools/reference-kernel/resolve.c -o "$bin/resolve-c-sanitized"
+          echo "QA_KERNEL_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Same exact input/output and timing boundaries, offline
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" QA_KERNEL_BIN="$QA_KERNEL_BIN" python3 tools/reference-kernel/benchmark.py
