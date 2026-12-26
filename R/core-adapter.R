@@ -21,14 +21,26 @@ assert_core_provider <- function(candidate_sha) {
 core_model_candidate <- "05c2a73b8d82678a2fbaabf9ca66baee63d4e351"
 core_datatype_candidate <- "2f0f2f057db5df6dc1033d7ec4aacde3f3bf5653"
 core_multirelease_candidate <- "970ca940f6e3b1ba58de8722de98bbb8967b83da"
+# Release-metadata candidate includes the independently verified same datatype API.
+# Its package has version 0.1.0, unlike the prior 0.0.0.9000 candidate pins.
+core_release_integrated_candidate <- "af19c2e66c9910ada47d05b273dc464cea5b518f"
+core_multirelease_pins <- c(core_multirelease_candidate,core_release_integrated_candidate)
 
 assert_core_candidate <- function(candidate_sha) {
-  if (!is_scalar_text(candidate_sha) || !candidate_sha %in% c(core_model_candidate,core_datatype_candidate,core_multirelease_candidate))
+  if (!is_scalar_text(candidate_sha) || !candidate_sha %in% c(core_model_candidate,core_datatype_candidate,core_multirelease_pins))
     model_error("core_candidate_pin_required")
   if (!requireNamespace("fhircore", quietly = TRUE))
     model_error("core_candidate_unavailable")
-  if (!identical(as.character(utils::packageVersion("fhircore")), "0.0.0.9000"))
+  expected_version <- if (identical(candidate_sha,core_release_integrated_candidate))
+    "0.1.0" else "0.0.0.9000"
+  if (!identical(as.character(utils::packageVersion("fhircore")),expected_version))
     model_error("core_candidate_version_mismatch")
+  if (identical(candidate_sha,core_release_integrated_candidate)) {
+    assert_core_release()
+    if (!all(c("core_model_datatypes","core_model_datatype_elements") %in%
+             getNamespaceExports("fhircore")))
+      model_error("core_datatype_api_mismatch")
+  }
   desc <- utils::packageDescription("fhircore")
   # Remote installation may record a git hash; if it does, check it.
   # Source installs do not attest git provenance; the caller must verify
