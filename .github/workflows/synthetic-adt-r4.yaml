@@ -1,0 +1,23 @@
+name: synthetic-adt-r4
+on:
+  push:
+    branches: ['experiment/hl7v2-adt-r4']
+    paths: ['rust/er7/**', '.github/workflows/synthetic-adt-r4.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-adt-r4-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test tokenizer plus CLI
+        run: |
+          rustc --version
+          cargo test --manifest-path rust/er7/Cargo.toml
+          cargo build --manifest-path rust/er7/Cargo.toml
+          python3 rust/er7/tests/adt_cli.py rust/er7/target/debug/fhirbuild-er7
