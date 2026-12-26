@@ -10,7 +10,8 @@ CR-terminated HL7 v2.5.1 ER7 message, up to 1 MiB. Never provide real patient da
 \item{runner}{Path to a trusted, locally compiled fhirbuild-er7 executable
 from the documented experiment branch. No automatic installation or download.}
 \item{target}{Exact FHIR target version. Only \code{"4.0.1"} is implemented.}
-\item{runner_sha256}{Optional exact SHA-256 pin of the locally trusted executable.}
+\item{runner_sha256}{Exact SHA-256 pin of the locally trusted executable. Mandatory on Windows;
+optional for backward compatibility on Unix.}
 }
 \value{A list containing target version, mapping revision, unmapped ledger,
 administrative metadata omission ledger, a parsed collection Bundle, and
@@ -22,8 +23,10 @@ a generic HL7 v2 converter, messaging Bundle, or clinical validator.}
 permissions on Unix, bounded input, a ten-second process timeout, bounded
 results from a trusted runner, and a separate graph contract check. It
 cleans temporary files on exit. Structured errors omit raw input and runner
-diagnostics. The native executable is a trust boundary. Requires digest and Unix shell
-file-size limit; checks input hash and critical source fields using canonical
+diagnostics. The native executable is a trust boundary. Requires digest;
+Unix uses a shell file-size limit, Windows uses optional processx (>= 3.8.6)
+raw bounded stdout/stderr pipes and direct pinned .exe execution with no shell.
+Checks input hash and critical source fields using canonical
 ER7 delimiters. A hostile executable can bypass or abuse its own execution
 privileges and must not be used. No data is uploaded.
 Other versions and unsupported source structures fail closed.}
