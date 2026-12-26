@@ -4,6 +4,7 @@
 #include <Rversion.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>

@@ -57,10 +57,17 @@ jobs:
             target=x86_64-pc-windows-gnu
             rustup target add "$target"
             gcc -dumpmachine | grep -Ex 'x86_64-w64-mingw32([.]static[.]posix)?'
-            gcc_path="$(command -v gcc)"
-            rtools_home="$(cygpath -u "$RTOOLS45_HOME")"
-            [[ "${gcc_path,,}" == "${rtools_home,,}/"* ]]
-            linker="$(cygpath -w "$gcc_path")"
+            gcc_path="$(command -v gcc.exe)"
+            gcc_win="$(cygpath -aw "$gcc_path")"
+            home_win="$(cygpath -aw "$RTOOLS45_HOME")"
+            # Resolve both MSYS mount aliases to real absolute Windows paths
+            # before checking containment; retain exact GNU target guard above.
+            linker="$(python -c 'import pathlib,sys
+          compiler=pathlib.Path(sys.argv[1]).resolve(strict=True)
+          home=pathlib.Path(sys.argv[2]).resolve(strict=True)
+          print(f"RTOOLS_CANONICAL_HOME={home.as_posix()} COMPILER={compiler.as_posix()}",file=sys.stderr)
+          assert compiler.is_file() and compiler.name.lower()=="gcc.exe" and compiler.is_relative_to(home), "Rtools GNU compiler path guard refused"
+          print(compiler.as_posix())' "$gcc_win" "$home_win")"
             echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$linker" >> "$GITHUB_ENV"
           else
             target="$(rustc -vV | sed -n 's/^host: //p')"
