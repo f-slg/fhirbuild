@@ -1,0 +1,52 @@
+name: Bounded reference graph walk benchmark
+on:
+  push:
+    branches: ['experiment/graph-reference-walk-performance']
+    paths: ['R/build.R','tools/qa-graph-reference-benchmark.R','tools/qa-graph-reference-compare.R','.github/workflows/qa-graph-reference-benchmark.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Stage exact dependencies and two private package libraries
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          fetch_exact "$RUNNER_TEMP/core" https://github.com/f-slg/fhircore.git af19c2e66c9910ada47d05b273dc464cea5b518f
+          fetch_exact "$RUNNER_TEMP/views" https://github.com/f-slg/fhirviews.git 8c5f4805699398f66080965fe4de7cf87510d8de
+          fetch_exact "$RUNNER_TEMP/baseline" https://github.com/f-slg/fhirbuild.git 3fbfc6d461e644f196fdaf40fd7b5631dece1b7f
+          Rscript -e 'install.packages(c("testthat","digest","xml2","jsonlite","fhirviews","processx"))'
+          R CMD INSTALL "$RUNNER_TEMP/core" "$RUNNER_TEMP/views"
+          mkdir "$RUNNER_TEMP/base-lib" "$RUNNER_TEMP/opt-lib"
+          R CMD INSTALL -l "$RUNNER_TEMP/base-lib" "$RUNNER_TEMP/baseline"
+          R CMD INSTALL -l "$RUNNER_TEMP/opt-lib" .
+      - name: Same-runner alternating bounded benchmark in offline network namespace
+        run: |
+          set -euo pipefail
+          run_offline() {
+            sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" R_LIBS_USER="${R_LIBS_USER:-}" Rscript "$@"
+          }
+          lscpu | grep -E 'Model name|CPU\(s\):' || true
+          Rscript -e 'print(R.version[c("version.string","arch","platform")]);print(packageVersion("fhirviews"))'
+          run_offline tools/qa-graph-reference-benchmark.R baseline "$RUNNER_TEMP/base-lib" "$RUNNER_TEMP/rep1.json"
+          run_offline tools/qa-graph-reference-benchmark.R optimized "$RUNNER_TEMP/opt-lib" "$RUNNER_TEMP/rep2.json"
+          run_offline tools/qa-graph-reference-benchmark.R optimized "$RUNNER_TEMP/opt-lib" "$RUNNER_TEMP/rep3.json"
+          run_offline tools/qa-graph-reference-benchmark.R baseline "$RUNNER_TEMP/base-lib" "$RUNNER_TEMP/rep4.json"
+          run_offline tools/qa-graph-reference-compare.R "$RUNNER_TEMP/rep1.json" "$RUNNER_TEMP/rep2.json" "$RUNNER_TEMP/rep3.json" "$RUNNER_TEMP/rep4.json"
+          rm -f "$RUNNER_TEMP"/rep?.json
+      - name: Existing graph and history regressions on optimized installed package
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" R_LIBS_USER="$RUNNER_TEMP/opt-lib:${R_LIBS_USER:-}" Rscript -e 'library(fhirbuild);library(testthat);test_dir("tests/testthat",filter="graph|history-reference",stop_on_failure=TRUE,reporter="summary")'

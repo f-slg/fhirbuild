@@ -83,35 +83,43 @@ is_reference_literal <- function(resource_type, path, object) {
 # canonical fields do not acquire graph target semantics here.
 walk_references <- function(object, source, resource_type,
                             context = source, prefix = "", path = "") {
-  if (!is.list(object)) return(empty_references())
-  nms <- names(object)
-  out <- list()
-  for (i in seq_along(object)) {
-    named <- !is.null(nms) && nzchar(nms[[i]])
-    name <- if (named) nms[[i]] else paste0("[", i - 1L, "]")
-    current <- if (!named) paste0(path, name) else if (nzchar(path)) {
-      paste0(path, ".", name)
-    } else name
-    value <- object[[i]]
-    if (!nzchar(path) && identical(name, "contained")) next
-    if (named && identical(name, "reference") && !is.list(value) &&
-        is_reference_literal(resource_type, current, object)) {
-      display_path <- paste0(prefix, current)
-      if (!is_scalar_text(value)) {
-        fail(paste0("Invalid literal reference at ", display_path, "."),
-             "fhirbuild_reference_error", source = source, path = display_path)
+  # Collect scalar reference records during the same depth-first walk.
+  # Materialize one frame per resource, not an empty frame and repeated
+  # rbind at every nested node. Preserve traversal, paths and refusal rules.
+  paths <- character()
+  targets <- character()
+  visit <- function(object, path) {
+    if (!is.list(object)) return(invisible(NULL))
+    nms <- names(object)
+    for (i in seq_along(object)) {
+      named <- !is.null(nms) && nzchar(nms[[i]])
+      name <- if (named) nms[[i]] else paste0("[", i - 1L, "]")
+      current <- if (!named) paste0(path, name) else if (nzchar(path)) {
+        paste0(path, ".", name)
+      } else name
+      value <- object[[i]]
+      if (!nzchar(path) && identical(name, "contained")) next
+      if (named && identical(name, "reference") && !is.list(value) &&
+          is_reference_literal(resource_type, current, object)) {
+        display_path <- paste0(prefix, current)
+        if (!is_scalar_text(value)) {
+          fail(paste0("Invalid literal reference at ", display_path, "."),
+               "fhirbuild_reference_error", source = source, path = display_path)
+        }
+        paths <<- c(paths, display_path)
+        targets <<- c(targets, value)
+      } else if (is.list(value)) {
+        visit(value, current)
       }
-      out[[length(out) + 1L]] <- data.frame(
-        source = source, path = display_path, target = value,
-        resolution = "", context = context, resolved_key = NA_character_,
-        stringsAsFactors = FALSE)
-    } else if (is.list(value)) {
-      found <- walk_references(value, source, resource_type, context,
-                               prefix, current)
-      if (nrow(found)) out[[length(out) + 1L]] <- found
     }
+    invisible(NULL)
   }
-  if (length(out)) do.call(rbind, out) else empty_references()
+  visit(object, path)
+  n <- length(paths)
+  if (!n) return(empty_references())
+  data.frame(source = rep(source, n), path = paths, target = targets,
+    resolution = rep("", n), context = rep(context, n),
+    resolved_key = rep(NA_character_, n), stringsAsFactors = FALSE)
 }
 
 resource_key <- function(r, types) {
