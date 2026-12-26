@@ -254,3 +254,27 @@ Author: Ronald Fabricio Salas Guerrero · [ORCID](https://orcid.org/0000-0001-50
 ## Resumen en español
 
 fhirbuild construye vistas preliminares FHIR R4 a partir de datos tabulares y permite ensayar de forma explícita subconjuntos sintéticos de modelos FHIR seleccionados. La introspección de 776 pares recurso-versión **no equivale** a 776 constructores ni a validación clínica. Los adaptadores v2 ADT, V3 ITI-44, CDA y DSTU1 tienen contratos separados y rechazan datos no admitidos. R6 sigue siendo una versión experimental. La PR #2 integra las pruebas previas sin publicar ni fusionar ninguna versión. Los ejemplos completos anteriores son locales y sintéticos.
+
+## Consolidated R4 operation/graph release-preflight candidate
+
+This separate proposed 0.2.0 source includes the exact tested history-reference graph change, standalone Parameters operation constructor and released-interface core adapter. Availability matters: **all 143 FHIR R4 row constructors require exact fhirviews PR49 candidate** (not the published 0.5.1 baseline). The released baseline remains bounded by its actual `build_capabilities()` output. Do not interpret 143 resource names as all possible element combinations, validated profiles, production compatibility, or published availability.
+
+Historical relative targets such as `Type/id/_history/version` are verified at the actual R4 Reference field of the actual host/contained resource via the engine's StructureDefinition-derived field help. They resolve locally only with the exact explicit meta.versionId and retain the full versioned key in the ledger (`history_local`). Otherwise the explicit `allow_external` policy records `history_missing`; default closed fails. Unknown paths, unsupported forms and missing local fragments still reject. Never infer historical equality from bare logical identity.
+
+For a separately installed proposed **fhircore 0.1.0** release-interface source, use `build_core_model(directory, "4.0.1", candidate_sha = NULL, expected_manifest = configured_pin)`. The provider version, API contract, observed official model manifest and actual local bytes are checked. The optional external pin must agree. Explicit development candidate SHA remains an opt-in separate path. Core first must actually be published and vetted before claiming CRAN availability.
+
+Once `model` is a verified local R4 model handle, a standalone operation payload can be assembled without flattening or persistent resource identity:
+
+```r
+params <- fhirbuild::build_parameters(model, list(
+  list(name = "demo", valueString = "Synthetic example"),
+  list(name = "count", valueInteger = 2L),
+  list(name = "parts", part = list(list(name = "active", valueBoolean = TRUE)))
+))
+params$json
+params$diagnostics
+```
+
+The Parameters API only supports 7 explicit primitive choices, at most one nested part level, and the existing separately checked synthetic embedded-resource subset. It enforces name, exactly one payload and bounded count/bytes; it does not implement OperationDefinition-specific inputs, profile validation, terminology, clinical verification, reference resolution, server execution or persistence. Binary opaque CDA archive and collection/transaction preview Bundle remain separate APIs. Source: [HL7 R4 Parameters](https://hl7.org/fhir/R4/parameters-definitions.html).
+
+Independent feature evidence before consolidation: history [147/147 full mapped fixtures and 143/143 row types, with 53 types observed closed](https://github.com/f-slg/fhirbuild/actions/runs/51986269889); Parameters [23 assertions against actual R4 model](https://github.com/f-slg/fhirbuild/actions/runs/51986798215); released-interface [source-pair preflight and 21 adapter assertions](https://github.com/f-slg/fhirbuild/actions/runs/51987272270). These are distinct from clinical validation and past 776 model-inventory/structural coverage metadata. See CRAN-PREFLIGHT.md for release gates. No main merge, CRAN submission or release.
