@@ -10,8 +10,12 @@ assembly_object <- function(x) is.list(x) && length(x) > 0L &&
 assembly_codes <- function(version, path) {
   switch(path,
     "Patient.gender" = c("male","female","other","unknown"),
-    "Observation.status" = c("registered","preliminary","final","amended",
-                             "corrected","cancelled","entered-in-error","unknown"),
+    "Observation.status" = switch(version,
+      "1.0.2"=c("registered","preliminary","final","amended","cancelled","entered-in-error","unknown"),
+      "3.0.2"=c("registered","preliminary","final","amended","corrected","cancelled","entered-in-error","unknown"),
+      "4.3.0"=c("registered","preliminary","final","amended","corrected","cancelled","entered-in-error","unknown"),
+      "6.0.0-snapshot1"=c("registered","in-process","specimen-in-process","preliminary","final","amended","corrected","appended","cancelled","entered-in-error","unknown","cannot-be-obtained"),
+      c("registered","preliminary","final","amended","corrected","cancelled","entered-in-error","unknown")),
     "Immunization.status" = c("completed","entered-in-error","not-done"),
     "DiagnosticReport.status" = c("registered","partial","preliminary","final",
       "amended","corrected","appended","cancelled","entered-in-error","unknown",
@@ -24,13 +28,28 @@ assembly_codes <- function(version, path) {
     NULL)
 }
 
+# Narrow additional-release field gates, independent of the R4/R5 resource
+# allowance. The exact snapshot still determines whether each field exists
+# and its type/cardinality; no legacy Reference or complex shape inference.
+assembly_additional_fields <- function(version, type) {
+  if (type=="Patient") return(c("id","active","gender","birthDate"))
+  base <- c("id","status","code","valueString")
+  switch(version,
+    "1.0.2"=c(base,"comments"),
+    "3.0.2"=c(base,"comment","valueBoolean","valueInteger"),
+    "4.3.0"=c(base,"valueBoolean","valueInteger"),
+    "6.0.0-snapshot1"=c(base,"valueBoolean","valueInteger","organizer","statusReason"),
+    character())
+}
+
 #' Assemble a bounded, explicit synthetic FHIR structural subset.
 build_structural <- function(model, resource, strict = TRUE) {
   if (!is.logical(strict) || length(strict)!=1L || is.na(strict))
     assembly_error("invalid_mode", "resource")
   if (!inherits(model, "fhirbuild_core_model") ||
-      !model$version %in% c("4.0.1","5.0.0"))
+      !model$version %in% c("1.0.2","3.0.2","4.0.1","4.3.0","5.0.0","6.0.0-snapshot1"))
     assembly_error("unsupported_version", "resource")
+  additional <- !model$version %in% c("4.0.1","5.0.0")
   diagnostics <- list()
   add <- function(path, check, status, reason) {
     diagnostics[[length(diagnostics)+1L]] <<- data.frame(
@@ -50,6 +69,8 @@ build_structural <- function(model, resource, strict = TRUE) {
     if (!is_scalar_text(type) ||
         !type %in% c("Patient","Observation","Encounter","Immunization","Organization","DiagnosticReport"))
       stop_at("unsupported_resource","resourceType")
+    if (additional && !type %in% c("Patient","Observation"))
+      stop_at("unsupported_release_resource","resourceType")
     if (!is_scalar_text(x[["id"]]) ||
         !grepl("^DEMO-[A-Za-z0-9.-]{1,59}$",x[["id"]]))
       stop_at("synthetic_scope",paste0(type,".id"))
@@ -107,6 +128,8 @@ build_structural <- function(model, resource, strict = TRUE) {
         Reference=c(reference="string",display="string"),
         NULL)
       if (is.null(specs)) return(FALSE)
+      if (additional && (t!="CodeableConcept" || !identical(names(v),"text")))
+        stop_at("unsupported_release_datatype",path)
       if (!assembly_object(v) || any(!names(v) %in% names(specs)))
         stop_at("unsupported_datatype_field",path)
       required <- switch(t,Coding=c("system","code"),Identifier=c("system","value"),
@@ -179,6 +202,8 @@ build_structural <- function(model, resource, strict = TRUE) {
         path <- paste0(parent,".",key)
         if (length(match_i)!=1L || is.null(dt)) stop_at("unknown_element",parent)
         i <- match_i
+        if (additional && !key %in% assembly_additional_fields(model$version,type))
+          stop_at("unsupported_release_field",d$path[[i]])
         # Choice exclusivity checked across all concrete JSON alternatives.
         if (occurrences[[i]]>0L && d$max[[i]]=="1") stop_at("choice_cardinality",d$path[[i]])
         if (d$max[[i]]=="0") stop_at("forbidden_element",path)
@@ -208,6 +233,10 @@ build_structural <- function(model, resource, strict = TRUE) {
       }
     }
     walk(x[setdiff(names(x),"resourceType")],type,0L)
+    if (additional) add(type,"release_scope","not_evaluated",
+      "additional-release Patient/Observation field subset only")
+    if (identical(model$version,"6.0.0-snapshot1"))
+      add(type,"release_stability","experimental","R6 ballot snapshot; not stable specification")
     add(type,"FHIRPath_invariants","not_evaluated","no invariant engine")
     add(type,"terminology","not_evaluated","local explicit code gates only; no complete ValueSet or terminology validation")
     add(type,"profiles","not_evaluated","base element structure only; no profile or clinical validation")
