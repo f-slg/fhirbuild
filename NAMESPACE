@@ -29,3 +29,5 @@ export(build_release_inspect)
 export(build_r5_inspect)
 export(build_semantic_r4_r5)
 export(build_hl7v2_batch)
+
+export(build_hl7v2_oru)
