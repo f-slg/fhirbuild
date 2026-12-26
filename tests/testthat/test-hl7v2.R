@@ -49,6 +49,47 @@ test_that("installed R API invokes real opt-in Rust runner and verifies graph", 
                class = "fhirbuild_hl7v2_error")
   # Independent R-layer rejection of an altered contract, no binary tampering
   b$bundle$entry[[2L]]$resource$subject$reference <- "Patient/DEMO-MISSING"
-  expect_error(fhirbuild:::hl7v2_validate(b[setdiff(names(b), "json")], "synthetic-adt-v1"),
+  expect_error(fhirbuild:::hl7v2_validate(b[setdiff(names(b), c("json","runner_sha256"))], "synthetic-adt-v1", b$input_sha256),
                class = "fhirbuild_hl7v2_error")
+})
+
+test_that("literal JSON, runner pin, and input binding fail closed", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  writeLines('{"error":"invalid_date"}',file)
+  expect_error(fhirbuild:::hl7v2_json(file), class="fhirbuild_hl7v2_error")
+  expect_error(fhirbuild:::hl7v2_json("https://example.invalid/never-read.json"),
+               class="fhirbuild_hl7v2_error")
+  code <- function(e) tryCatch(force(e), fhirbuild_hl7v2_error=function(x) x$code)
+  expect_identical(code(fhirbuild:::hl7v2_runner_error(file)), "runner_failed")
+  expect_identical(code(fhirbuild:::hl7v2_runner_error("https://example.invalid/never-read.json")), "runner_failed")
+  runner <- Sys.getenv("FHIRBUILD_NATIVE_RUNNER")
+  skip_if(!nzchar(runner), "Native runner not configured")
+  skip_if(.Platform$OS.type != "unix")
+  a <- build_hl7v2(fixture_hl7v2(), runner)
+  expect_identical(a$input_sha256,digest::digest(charToRaw(fixture_hl7v2()),
+                                              algo="sha256",serialize=FALSE))
+  expect_identical(a$runner_sha256,digest::digest(runner,algo="sha256",file=TRUE))
+  expect_identical(build_hl7v2(fixture_hl7v2(),runner,
+    runner_sha256=a$runner_sha256),a)
+  expect_identical(code(build_hl7v2(fixture_hl7v2(),runner,
+    runner_sha256=strrep("0",64))),"runner_hash_mismatch")
+  # Deliberately faulty test runner returns a stale, otherwise internally valid
+  # response from message A when called with message B.
+  stale <- tempfile()
+  on.exit(unlink(stale),add=TRUE)
+  writeLines(c("#!/bin/sh", "cat <<'END_NATIVE_FIXTURE'",
+               trimws(a$json), "END_NATIVE_FIXTURE"),stale)
+  Sys.chmod(stale,"0700")
+  msg_b <- sub("DEMO-P","DEMO-P2",fixture_hl7v2(),fixed=TRUE)
+  expect_identical(code(build_hl7v2(msg_b,stale)),"runner_input_mismatch")
+  # Even if a faulty runner relabels the digest, independent source identifier
+  # comparison catches a stale patient. Other checked fields: date, gender,
+  # trigger status/class and encounter identity.
+  altered <- a[setdiff(names(a),c("json","runner_sha256"))]
+  altered$input_sha256 <- digest::digest(charToRaw(msg_b),algo="sha256",serialize=FALSE)
+  counterfeit <- as.character(jsonlite::toJSON(altered,auto_unbox=TRUE,null="null"))
+  writeLines(c("#!/bin/sh","cat <<'END_NATIVE_FIXTURE'",counterfeit,
+               "END_NATIVE_FIXTURE"),stale)
+  expect_identical(code(build_hl7v2(msg_b,stale)),"runner_source_contract_failure")
 })
