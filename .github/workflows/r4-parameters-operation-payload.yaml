@@ -1,0 +1,75 @@
+name: R4-parameters-operation-payload
+on:
+  push:
+    branches: ['experiment/r4-operation-parameters']
+    paths: ['R/parameters.R','tests/testthat/test-parameters.R','NAMESPACE','.github/workflows/r4-parameters-operation-payload.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: modern-model-construction-coverage-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['4.0.1']
+    env:
+      FHIRBUILD_CORE_SHA: 05c2a73b8d82678a2fbaabf9ca66baee63d4e351
+      FHIRBUILD_VIEWS_SHA: 672ada20e29a878cd34ea05a5efcc4d6674c1f09
+      FHIRBUILD_CORE_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install exact core and row engine candidate where needed
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          core="$RUNNER_TEMP/core-candidate"
+          fetch_exact "$core" https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","xml2","fhirviews","testthat"))'
+          R CMD INSTALL "$core"
+          if [ "$FHIRBUILD_CORE_VERSION" = 4.0.1 ]; then
+            views="$RUNNER_TEMP/views-candidate"
+            fetch_exact "$views" https://github.com/f-slg/fhirviews.git "$FHIRBUILD_VIEWS_SHA"
+            R CMD INSTALL "$views"
+            Rscript -e 'stopifnot(as.character(packageVersion("fhirviews"))=="0.6.0.9000",nrow(fhirviews::fhir_mapping_resources())==143L)'
+          fi
+          R CMD INSTALL .
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+      - name: Verify exact official archive and extract using central helper
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          version=os.environ["FHIRBUILD_CORE_VERSION"]
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              rows={r["version"]:r for r in csv.DictReader(f)}
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"model"
+          root.mkdir()
+          archive=root/"source.tgz"
+          output=root/"package"
+          output.mkdir()
+          package=PACKAGES[version]
+          subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{version}","-o",str(archive)],check=True)
+          with archive.open("rb") as f:
+              assert hashlib.file_digest(f,"sha256").hexdigest()==rows[version]["archive_sha256"],"archive hash mismatch"
+          extract_selected(archive,output)
+          with open(os.environ["GITHUB_ENV"],"a") as env:
+              env.write(f"FHIRBUILD_CORE_DIRECTORY={output}\n")
+          PY
+      - name: Run synthetic Parameters operation payload tests
+        run: Rscript -e 'library(fhirbuild); testthat::test_file("tests/testthat/test-parameters.R", stop_on_failure=TRUE)'
