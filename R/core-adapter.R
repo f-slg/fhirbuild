@@ -19,9 +19,11 @@ assert_core_provider <- function(candidate_sha) {
   if (is.null(candidate_sha)) assert_core_release() else assert_core_candidate(candidate_sha)
 }
 core_model_candidate <- "05c2a73b8d82678a2fbaabf9ca66baee63d4e351"
+core_datatype_candidate <- "2f0f2f057db5df6dc1033d7ec4aacde3f3bf5653"
+core_multirelease_candidate <- "970ca940f6e3b1ba58de8722de98bbb8967b83da"
 
 assert_core_candidate <- function(candidate_sha) {
-  if (!is_scalar_text(candidate_sha) || !identical(candidate_sha, core_model_candidate))
+  if (!is_scalar_text(candidate_sha) || !candidate_sha %in% c(core_model_candidate,core_datatype_candidate,core_multirelease_candidate))
     model_error("core_candidate_pin_required")
   if (!requireNamespace("fhircore", quietly = TRUE))
     model_error("core_candidate_unavailable")
