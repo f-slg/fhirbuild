@@ -45,15 +45,22 @@ jobs:
           git -C "$views" fetch --depth=1 https://github.com/f-slg/fhirviews.git 8c5f4805699398f66080965fe4de7cf87510d8de
           git -C "$views" checkout --detach FETCH_HEAD
           test "$(git -C "$views" rev-parse HEAD)" = 8c5f4805699398f66080965fe4de7cf87510d8de
-          Rscript -e 'print(R.version[c("version.string","arch","platform")]);install.packages(c("digest","cli","httr2","jsonlite","rlang","V8")); stopifnot(all(vapply(c("digest","cli","httr2","jsonlite","rlang","V8"),requireNamespace,logical(1),quietly=TRUE)))'
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libcurl4-openssl-dev libssl-dev libnode-dev
+          fi
+          Rscript -e 'print(R.version[c("version.string","arch","platform")]); p<-c("digest","cli","httr2","jsonlite","rlang","V8"); if (.Platform$OS.type=="windows") install.packages(p,repos="https://cloud.r-project.org",type="binary") else install.packages(p); stopifnot(all(vapply(p,requireNamespace,logical(1),quietly=TRUE)))'
           rustc -vV
           cargo --version
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             # No MSVC staticlib linked to the GNU Rtools R DLL.
             target=x86_64-pc-windows-gnu
             rustup target add "$target"
-            gcc -dumpmachine | grep -Fx x86_64-w64-mingw32
-            linker="$(cygpath -w "$(command -v gcc)")"
+            gcc -dumpmachine | grep -Ex 'x86_64-w64-mingw32([.]static[.]posix)?'
+            gcc_path="$(command -v gcc)"
+            rtools_home="$(cygpath -u "$RTOOLS45_HOME")"
+            [[ "${gcc_path,,}" == "${rtools_home,,}/"* ]]
+            linker="$(cygpath -w "$gcc_path")"
             echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$linker" >> "$GITHUB_ENV"
           else
             target="$(rustc -vV | sed -n 's/^host: //p')"
