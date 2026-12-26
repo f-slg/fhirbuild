@@ -1,6 +1,7 @@
 mod adt;
 use std::io::{self,Read};
 use fhirbuild_er7::{Limits,parse_er7};
+use sha2::{Digest,Sha256};
 fn main() {
     let limits=Limits::default();
     let mut input=Vec::new();
@@ -17,7 +18,7 @@ fn main() {
         }
     };
     match adt::adt_r4(&msg) {
-        Ok(result)=>println!("{result}"),
+        Ok(result)=>println!("{{\"input_sha256\":\"{:x}\",{}", Sha256::digest(&input), &result[1..]),
         Err(e)=>{
             eprintln!("{{\"error\":\"{}\",\"segment\":\"{}\",\"field\":{}}}",e.code,e.segment,e.field);
             std::process::exit(2);
