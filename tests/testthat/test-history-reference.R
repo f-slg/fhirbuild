@@ -55,7 +55,8 @@ test_that("public mapping preserves history reference source lexeme without reso
       "contained[0].resourceType"="Provenance","contained[0].id"="demo-proof",
       "contained[0].target[0].reference"="ServiceRequest/demo-s/_history/1",
       "contained[0].recorded"="2026-01-01T00:00:00Z",
-      "contained[0].agent[0].who.display"="Synthetic agent")
+      "contained[0].agent[0].who.display"="Synthetic agent",
+      "relevantHistory[0].reference"="#demo-proof")
     if (type=="ServiceRequest") constants[["subject.reference"]] <- "Patient/demo-p"
     else constants$status <- "requested"
     if (!is.null(version)) constants[["meta.versionId"]] <- version
