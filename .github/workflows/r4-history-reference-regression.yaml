@@ -1,0 +1,46 @@
+name: R4-history-reference-regression
+on:
+  push:
+    branches: ['fix/r4-versioned-reference-graph']
+    paths: ['R/build.R','tests/testthat/test-history-reference.R','tools/qa-r4-domain-graph.R','.github/workflows/r4-history-reference-regression.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FHIRBUILD_CORE_SHA: 05c2a73b8d82678a2fbaabf9ca66baee63d4e351
+      FHIRBUILD_VIEWS_SHA: 672ada20e29a878cd34ea05a5efcc4d6674c1f09
+      FHIRVIEWS_QA_SHA: 852da6109691a8675ff011e00dcfef13ccafbfea
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install pinned packages and use exact existing upstream QA fixture source
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          core="$RUNNER_TEMP/core-candidate"
+          views="$RUNNER_TEMP/views-candidate"
+          qa="$RUNNER_TEMP/views-qa-source"
+          fetch_exact "$core" https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          fetch_exact "$views" https://github.com/f-slg/fhirviews.git "$FHIRBUILD_VIEWS_SHA"
+          fetch_exact "$qa" https://github.com/f-slg/fhirviews.git "$FHIRVIEWS_QA_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","xml2","fhirviews","testthat"))'
+          R CMD INSTALL "$core"
+          R CMD INSTALL "$views"
+          R CMD INSTALL .
+          echo "FHIRVIEWS_QA_SOURCE=$qa" >> "$GITHUB_ENV"
+      - name: Synthetic history reference and graph regression tests
+        run: Rscript -e 'library(fhirbuild); testthat::test_file("tests/testthat/test-history-reference.R", stop_on_failure=TRUE); testthat::test_file("tests/testthat/test-graph.R", stop_on_failure=TRUE)'
+      - name: Run actual domain fixture graph audit
+        run: Rscript tools/qa-r4-domain-graph.R
