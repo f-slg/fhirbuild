@@ -70,6 +70,19 @@
 #' supplied supported field and required cardinality is checked.
 build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE,
                              advanced = FALSE, integer_decimal = FALSE) {
+  .inspect_release_structure(model, resource, preview, datatypes, advanced,
+                             integer_decimal, generic = FALSE)
+}
+
+#' Exact modern-release structural inspection using a separately verified core pin.
+build_release_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE,
+                                  advanced = FALSE, integer_decimal = FALSE) {
+  .inspect_release_structure(model, resource, preview, datatypes, advanced,
+                             integer_decimal, generic = TRUE)
+}
+
+.inspect_release_structure <- function(model, resource, preview, datatypes,
+                                       advanced, integer_decimal, generic) {
   if (!is.logical(advanced) || length(advanced) != 1L || is.na(advanced) ||
       !is.logical(integer_decimal) || length(integer_decimal) != 1L ||
       is.na(integer_decimal)) model_error("invalid_advanced_mode")
@@ -79,32 +92,46 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
     model_error("invalid_datatype_mode")
   if (!is.logical(preview) || length(preview) != 1L || is.na(preview))
     model_error("invalid_preview")
+  modern <- c("1.0.2","3.0.2","4.0.1","4.3.0","5.0.0","6.0.0-snapshot1")
+  model_error_code <- if (generic) "unsupported_modern_model" else "unsupported_r5_model"
   if (!inherits(model, "fhirbuild_core_model") ||
-      !identical(model$version, "5.0.0") ||
+      !is_scalar_text(model$version) || !model$version %in% modern ||
+      (!generic && !identical(model$version, "5.0.0")) ||
       !inherits(model$handle, "fhircore_model_handle") ||
-      !identical(model$handle$version, "5.0.0") ||
+      !identical(model$handle$version, model$version) ||
       !identical(model$manifest_fingerprint, model$handle$manifest_fingerprint))
-    model_error("unsupported_r5_model")
+    model_error(model_error_code)
+  version <- model$version
+  historical <- version %in% c("1.0.2","3.0.2")
   # Reuse existing exact package/commit gates and the recorded model lock.
   assert_core_candidate(model$candidate_sha)
-  if (datatypes && (!identical(model$candidate_sha, core_datatype_candidate) ||
+  if (generic && !identical(model$candidate_sha, core_multirelease_candidate))
+    model_error("core_multirelease_pin_required")
+  if (datatypes && (!model$candidate_sha %in% c(core_datatype_candidate,core_multirelease_candidate) ||
       !all(c("core_model_datatypes", "core_model_datatype_elements") %in%
            getNamespaceExports("fhircore")))) model_error("core_datatype_pin_required")
   locks <- utils::read.csv(system.file("extdata", "model-observed-packages.csv",
     package = "fhircore", mustWork = TRUE), stringsAsFactors = FALSE)
-  pin <- locks$manifest_fingerprint[locks$version == "5.0.0"]
+  pin <- locks$manifest_fingerprint[locks$version == version]
   if (length(pin) != 1L || !identical(pin, model$manifest_fingerprint))
-    model_error("r5_manifest_pin_required")
+    model_error(if (generic) "modern_manifest_pin_required" else "r5_manifest_pin_required")
   catalog <- build_core_catalog(model)
   type <- NA_character_
   datatype_fingerprints <- stats::setNames(character(), character())
   registered <- c("Identifier", "HumanName", "Coding", "CodeableConcept",
                   "Quantity", "Reference", "Period", "Address", "Attachment")
-  if (advanced) registered <- c(registered, "CodeableReference", "TriggerDefinition", "Money")
+  if (advanced) {
+    if (version %in% c("4.3.0","5.0.0","6.0.0-snapshot1"))
+      registered <- c(registered,"CodeableReference")
+    if (version != "1.0.2") registered <- c(registered,"TriggerDefinition")
+    if (version %in% c("4.0.1","4.3.0","5.0.0","6.0.0-snapshot1"))
+      registered <- c(registered,"Money")
+  }
+  trigger_name <- if (identical(version,"3.0.2")) "eventName" else "name"
   datatype_catalog <- if (datatypes) fhircore::core_model_datatypes(model$handle) else NULL
   output <- function(status, code, path, checked, snapshot = NA_character_,
                      x = NULL, required_fields = character(), blocked_datatype = NA_character_) {
-    list(version = "5.0.0", model_manifest = pin,
+    result <- list(version = version, model_manifest = pin,
          resource_type = type,
          definition_fingerprint = snapshot,
          status = status, structural_checks_complete = identical(status, "supported_subset"),
@@ -112,7 +139,8 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
          datatype_mode = datatypes, advanced_mode = advanced,
          integer_decimal_mode = integer_decimal,
          datatype_fingerprints = datatype_fingerprints,
-         scope = "R5 base structural subset only; not clinical or FHIR conformance",
+         scope = if (generic) paste(version,"base structural subset only; not clinical or FHIR conformance") else
+           "R5 base structural subset only; not clinical or FHIR conformance",
          diagnostics = data.frame(path = path, code = code, status = status,
                                   datatype = blocked_datatype,
                                   stringsAsFactors = FALSE),
@@ -122,6 +150,9 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
                           "profiles_not_evaluated", "semantic_constraints_not_evaluated",
                           "references_not_resolved", "wire_precision_not_evaluated"),
          resource = if (preview && identical(status, "supported_subset")) x else NULL)
+    if (generic) result$release_stability <- if (identical(version,"6.0.0-snapshot1"))
+      "experimental_exact_snapshot" else "exact_published_edition"
+    result
   }
   checked <- 0L
   snapshot <- NA_character_
@@ -145,9 +176,9 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
     return(output("rejected", "synthetic_id_required", paste0(type, ".id"), checked))
   # No schema parser; use public core element metadata from the locked handle.
   info <- build_core_elements(model, type)
-  if (!identical(info$version, "5.0.0") || !identical(info$resource_type, type) ||
+  if (!identical(info$version, version) || !identical(info$resource_type, type) ||
       !identical(info$manifest_fingerprint, pin) || isTRUE(info$abstract))
-    model_error("r5_definition_mismatch")
+    model_error(if (generic) "modern_definition_mismatch" else "r5_definition_mismatch")
   snapshot <- info$fingerprint
   el <- info$elements
   nodes <- 0L
@@ -178,13 +209,15 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
         !identical(datatype_catalog$kind[[idx]], "complex-type"))
       reject("unsupported", "base_datatype_unavailable", diagnostic)
     dt <- fhircore::core_model_datatype_elements(model$handle, name)
-    if (!identical(dt$version, "5.0.0") || !identical(dt$datatype, name) ||
+    if (!identical(dt$version, version) || !identical(dt$datatype, name) ||
         !identical(dt$kind, "complex-type") || !identical(dt$abstract, FALSE) ||
         !identical(dt$canonical, paste0("http://hl7.org/fhir/StructureDefinition/", name)) ||
         !identical(dt$manifest_fingerprint, pin) ||
         !identical(dt$fingerprint, datatype_catalog$fingerprint[[idx]]) ||
         !identical(dt$profile, "base_definition_only"))
-      model_error("r5_datatype_definition_mismatch")
+      model_error(if (generic) "modern_datatype_definition_mismatch" else "r5_datatype_definition_mismatch")
+    if (generic && !identical(dt$classification,datatype_catalog$classification[[idx]]))
+      model_error("modern_datatype_classification_mismatch")
     datatype_fingerprints[[name]] <<- dt$fingerprint
     dt$elements
   }
@@ -239,8 +272,8 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
     if (identical(chosen, "TriggerDefinition")) {
       if (!.r5_text(one[["type"]]) ||
           !identical(one[["type"]], "named-event") ||
-          !.r5_text(one[["name"]]) ||
-          !grepl("^DEMO-[A-Za-z0-9.-]{1,59}$", one[["name"]]))
+          !.r5_text(one[[trigger_name]]) ||
+          !grepl("^DEMO-[A-Za-z0-9.-]{1,59}$", one[[trigger_name]]))
         reject("unsupported", "synthetic_named_trigger_only", diagnostic, chosen)
     }
     if (identical(chosen, "Money")) {
@@ -267,32 +300,53 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
       # unsupported, not silently stripped or treated as ordinary primitives.
       if (startsWith(key, "_") || key %in% c("extension", "modifierExtension", "contained", "implicitRules"))
         reject("unsupported", "extensions_contained_or_rules_not_evaluated", diagnostic)
-      ix <- integer()
-      chosen <- character()
+      # Legacy snapshots may expose repeated Reference alternatives with
+      # release-specific target metadata; all other ambiguous options fail.
+      # Unresolved/missing type codes remain unsupported, never guessed.
+      codes <- function(row) {
+        if (!generic) return(model_types(list(type=d$type_details[[row]])))
+        vapply(d$type_details[[row]],function(t) {
+          tryCatch(model_types(list(type=list(t)))[[1L]],
+                   fhirbuild_model_error=function(e) NA_character_)
+        }, character(1))
+      }
+      candidates <- list()
       for (i in which(!d$choice & keys == key)) {
-        ix <- c(ix, i)
-        ts <- model_types(list(type = d$type_details[[i]]))
-        chosen <- c(chosen, if (length(ts) == 1L) ts else NA_character_)
+        ts <- codes(i)
+        if (length(ts)==1L) candidates[[length(candidates)+1L]] <-
+          list(i=i,chosen=ts[[1L]],selected=1L)
+        else if (generic && historical && length(ts)>1L &&
+                 !anyNA(ts) && all(ts=="Reference"))
+          candidates[[length(candidates)+1L]] <-
+            list(i=i,chosen="Reference",selected=seq_along(ts))
+        else candidates[[length(candidates)+1L]] <-
+          list(i=i,chosen=NA_character_,selected=integer())
       }
       for (i in which(d$choice)) {
-        ts <- model_types(list(type = d$type_details[[i]]))
-        opts <- paste0(sub("\\[x\\]$", "", keys[[i]]),
-                       vapply(ts, model_choice_name, character(1)))
-        j <- which(opts == key)
-        if (length(j)) {
-          ix <- c(ix, rep(i, length(j)))
-          chosen <- c(chosen, ts[j])
-        }
+        ts <- codes(i)
+        stem <- sub("\\[x\\]$", "", keys[[i]])
+        if (anyNA(ts) && startsWith(key,stem))
+          reject("unsupported","unresolved_choice_type",paste0(diagnostic,".",keys[[i]]))
+        opts <- paste0(stem,vapply(ts[!is.na(ts)],model_choice_name,character(1)))
+        select <- which(!is.na(ts))[which(opts==key)]
+        if (length(select)==1L) candidates[[length(candidates)+1L]] <-
+          list(i=i,chosen=ts[[select]],selected=select)
+        else if (length(select)>1L && generic && historical && all(ts[select]=="Reference"))
+          candidates[[length(candidates)+1L]] <-
+            list(i=i,chosen="Reference",selected=select)
+        else if (length(select)>1L)
+          reject("unsupported","ambiguous_wire_name",diagnostic)
       }
-      if (!length(ix)) reject("rejected", "unknown_element", diagnostic)
-      if (length(ix) != 1L || length(chosen) != 1L)
-        reject("unsupported", "ambiguous_wire_name", diagnostic)
-      i <- ix[[1L]]
+      if (!length(candidates)) reject("rejected","unknown_element",diagnostic)
+      if (length(candidates)!=1L) reject("unsupported","ambiguous_wire_name",diagnostic)
+      chosen <- candidates[[1L]]$chosen
+      i <- candidates[[1L]]$i
+      selected <- candidates[[1L]]$selected
       path <- paste0(diagnostic, ".", keys[[i]])
       schema_path <- d$path[[i]]
       if (identical(datatype, "Attachment") && !key %in%
           c("id","contentType","language","title","creation"))
-        reject("unsupported", "attachment_payload_not_evaluated", path)
+        reject("unsupported", "attachment_payload_not_evaluated", path, datatype)
       if (identical(datatype, "Quantity") &&
           !key %in% c("id","unit","system","code",
                      if (integer_decimal) "value" else character()))
@@ -300,18 +354,36 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
       if (identical(datatype, "Money") && !key %in% c("id","value","currency"))
         reject("unsupported", "money_field_not_evaluated", path, datatype)
       if (identical(datatype, "TriggerDefinition") &&
-          !key %in% c("id","type","name"))
+          !key %in% c("id","type",trigger_name))
         reject("unsupported", "trigger_payload_not_evaluated", path, datatype)
-      if (d$max[[i]] == "0") reject("rejected", "forbidden_element", path)
-      # Reject unresolved reuse/contentReference and type profiles. Core retains
-      # them rather than materializing a schema or interpreting a profile.
-      if (is.na(chosen) || !is.na(d$content_reference[[i]]) ||
+      if (d$max[[i]]=="0") reject("rejected","forbidden_element",path)
+      if (is.na(chosen) || !length(selected) || !is.na(d$content_reference[[i]]) ||
           !is.na(d$legacy_name_reference[[i]]))
-        reject("unsupported", "unresolved_type_or_content_reference", path)
-      ts <- model_types(list(type = d$type_details[[i]]))
-      j <- match(chosen, ts)
-      if (is.na(j) || length(d$type_profiles[[i]][[j]]) > 0L)
-        reject("unsupported", "type_profile_not_evaluated", path)
+        reject("unsupported","unresolved_type_or_content_reference",path,chosen)
+      profiles <- d$type_profiles[[i]][selected]
+      targets_by_entry <- d$target_profiles[[i]][selected]
+      selected_details <- d$type_details[[i]][selected]
+      # Preserve the older R5 logic exactly. In the new other-release lane,
+      # aggregation/versioning constraints are not interpreted.
+      if (generic && version!="5.0.0" &&
+          any(vapply(selected_details,function(z)
+            length(z$aggregation)>0L || length(z$versioning)>0L,logical(1))))
+        reject("unsupported","type_aggregation_or_versioning_not_evaluated",path,chosen)
+      if (generic && identical(version,"1.0.2") && identical(chosen,"Reference")) {
+        # DSTU2 type.profile refers to allowed target. Every individual
+        # profile vector must contain exactly one base target. Multiple
+        # profiles within one entry are conjunctive, not a simple union.
+        if (any(lengths(profiles)!=1L) || any(lengths(targets_by_entry)>0L))
+          reject("unsupported","legacy_reference_profile_not_evaluated",path,chosen)
+        targets <- unlist(profiles,use.names=FALSE)
+      } else {
+        if (any(lengths(profiles)>0L))
+          reject("unsupported","type_profile_not_evaluated",path,chosen)
+        if (length(selected)>1L && any(lengths(targets_by_entry)!=1L))
+          reject("unsupported","historical_reference_alternatives_not_evaluated",path,chosen)
+        targets <- unlist(targets_by_entry,use.names=FALSE)
+      }
+      if (is.null(targets)) targets <- character()
       if (counts[[i]] > 0L)
         reject(if (d$max[[i]] == "1") "rejected" else "unsupported",
                "multiple_choice_alternatives", path)
@@ -344,16 +416,16 @@ build_r5_inspect <- function(model, resource, preview = FALSE, datatypes = FALSE
             # reference member. Both outer and inner admissibility must hold.
             if (identical(datatype, "CodeableReference")) {
               check_reference(one, outer_targets, path)
-              inner <- d$target_profiles[[i]][[j]]
+              inner <- targets
               if (length(inner)) check_reference(one, inner, path)
-            } else check_reference(one, d$target_profiles[[i]][[j]], path)
+            } else check_reference(one, targets, path)
           }
           if (advanced && chosen %in% c("CodeableReference","TriggerDefinition","Money"))
             check_advanced(one, chosen, path)
           nested <- datatype_schema(chosen, path)
           walk(one, nested, chosen, path, depth + 1L, datatype = chosen,
                outer_targets = if (identical(chosen,"CodeableReference"))
-                 d$target_profiles[[i]][[j]] else character())
+                 targets else character())
         } else {
           reject("unsupported", "complex_or_precision_sensitive_datatype", path, chosen)
         }
