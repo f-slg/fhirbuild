@@ -37,7 +37,7 @@ oru_runner_error <- function(text) {
 oru_expected <- function(bytes,hash) {
   reject <- function() stop("source outside exact subset",call.=FALSE)
   raw <- as.integer(bytes)
-  if(!length(raw)||tail(raw,1L)!=13L||any(!raw %in% c(13L,32:126))) reject()
+  if(!length(raw)||utils::tail(raw,1L)!=13L||any(!raw %in% c(13L,32:126))) reject()
   rows <- strsplit(rawToChar(bytes),"\r",fixed=TRUE)[[1L]]
   if(length(rows)<4L||length(rows)>19L||any(!nzchar(rows))) reject()
   cols <- lapply(rows,strsplit,split="|",fixed=TRUE)
