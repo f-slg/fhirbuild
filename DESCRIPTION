@@ -1,6 +1,6 @@
 Package: fhirbuild
 Type: Package
-Title: Build and Inspect HL7 FHIR Resources and Synthetic Interoperability Workflows
+Title: Build and Inspect HL7 FHIR Interoperability Workflows
 Version: 0.2.0.9000
 Authors@R: person("Ronald Fabricio", "Salas Guerrero",
     email = "fabriciosalasguerrero@gmail.com",
