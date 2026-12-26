@@ -18,7 +18,7 @@ jobs:
       matrix:
         version: ['1.0.2','3.0.2','4.0.1','4.3.0','5.0.0','6.0.0-snapshot1']
     env:
-      FHIRBUILD_CORE_SHA: f6ba4d1fa2f8c6d10eb9d6bae46d33879b669fb8
+      FHIRBUILD_CORE_SHA: f365f960561363510bad85a16ceb0d94a03050cb
       FHIRBUILD_CORE_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@v4
