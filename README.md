@@ -1,5 +1,7 @@
 # fhirbuild
 
+> **Integrated development candidate 0.2.0.9000 (unreleased).** See [integrated scope and evidence](docs/INTEGRATED-CANDIDATE.md) for exact source pins, synthetic feature boundaries and checks. The existing R4 tabular API remains unchanged; the additional adapters do not claim complete FHIR, HL7 v2/V3/CDA conversion or clinical validation.
+
 [![R-CMD-check](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
