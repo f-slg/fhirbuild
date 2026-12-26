@@ -61,6 +61,8 @@ test_that("additional release-specific Patient/Observation subset uses real exac
     changed <- obs;changed$status <- "corrected"
     expect_true(build_structural(m,changed)$accepted)
     bad <- obs;bad$valueInteger <- 1L
+    expect_identical(code(bad),"unknown_element")
+    bad <- obs;bad$valueString <- "also"
     expect_identical(code(bad),"choice_cardinality")
   }
   if (v=="4.3.0") {
@@ -93,7 +95,7 @@ test_that("additional release-specific Patient/Observation subset uses real exac
   expect_identical(status$min,1L)
   expect_identical(status$max,"1")
   msg <- switch(v,"1.0.2"="comments; no boolean value; corrected status rejected",
-    "3.0.2"="comment; boolean value and corrected status",
+    "3.0.2"="comment; boolean value, no integer choice, corrected status",
     "4.3.0"="integer/boolean choices; no comment, Attachment or organizer",
     "6.0.0-snapshot1"="experimental organizer/statusReason/in-process")
   message("Exact ",v," two synthetic resources verified; ",msg)
