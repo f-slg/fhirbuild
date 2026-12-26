@@ -6,7 +6,7 @@
 #include "kernel.h"
 _Static_assert(sizeof(int)==sizeof(int32_t),"C int must match Rust i32");
 extern int qa_resolve_rust(const qa_slice *,size_t,const qa_slice *,const qa_slice *,size_t,int *,size_t);
-static bool plain_character(SEXP x){return TYPEOF(x)==STRSXP&&ATTRIB(x)==R_NilValue;}
+static bool plain_character(SEXP x){return TYPEOF(x)==STRSXP&&R_getAttribCount(x)==0;}
 static void copy_slices(SEXP x,qa_slice *out,size_t n,size_t *total,SEXP roots,size_t offset){
     for(size_t i=0;i<n;i++){
         SEXP ch=PROTECT(STRING_ELT(x,(R_xlen_t)i));
