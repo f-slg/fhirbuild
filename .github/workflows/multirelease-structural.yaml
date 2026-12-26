@@ -1,0 +1,70 @@
+name: multirelease-structural
+on:
+  push:
+    branches: ['experiment/multirelease-structural']
+    paths: ['R/**','man/**','tests/**','DESCRIPTION','NAMESPACE','.github/workflows/multirelease-structural.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: multirelease-structural-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  exact-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.0.2','3.0.2','4.0.1','4.3.0','5.0.0','6.0.0-snapshot1']
+    env:
+      FHIRBUILD_CORE_SHA: f365f960561363510bad85a16ceb0d94a03050cb
+      FHIRBUILD_CORE_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install dependencies and exact core source
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/core-candidate"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "$FHIRBUILD_CORE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","testthat","fhirviews","rcmdcheck"))'
+          R CMD INSTALL "$core"
+          R CMD INSTALL .
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+      - name: Obtain exact official package, reuse core safe extractor
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          version=os.environ["FHIRBUILD_CORE_VERSION"]
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              rows={r["version"]:r for r in csv.DictReader(f)}
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"model"
+          root.mkdir()
+          archive=root/"source.tgz"
+          output=root/"package"
+          output.mkdir()
+          package=PACKAGES[version]
+          subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{version}","-o",str(archive)],check=True)
+          with archive.open("rb") as f:
+              actual=hashlib.file_digest(f,"sha256").hexdigest()
+          assert actual==rows[version]["archive_sha256"],"archive hash mismatch"
+          extract_selected(archive,output)
+          with open(os.environ["GITHUB_ENV"],"a") as env:
+              env.write(f"FHIRBUILD_CORE_ARCHIVE={archive}\nFHIRBUILD_CORE_DIRECTORY={output}\n")
+          PY
+      - name: Verify installed structural assembly against exact release
+        run: Rscript -e 'library(fhirbuild); testthat::test_dir("tests/testthat",filter="structural",stop_on_failure=TRUE)'
+      - name: Full R CMD check on R4 matrix lane
+        if: matrix.version == '4.0.1'
+        shell: Rscript {0}
+        run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")
