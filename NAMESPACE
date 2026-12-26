@@ -6,3 +6,5 @@ export(build_resources)
 export(build_bundle_json)
 export(build_write)
 S3method(print,fhirbuild_graph)
+
+export(build_v3_patient_add)
