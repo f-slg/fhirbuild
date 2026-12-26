@@ -71,3 +71,31 @@ reject(sub('urn:hl7-org:v3','urn:wrong',s,fixed=TRUE),"unsupported_root")
 reject(sub('DEMO-ARCHIVE-1','REAL-ID',s,fixed=TRUE),"synthetic_scope")
 reject(s,"unsupported_target","5.0.0")
 cat("CDA_SCHEMA_ARCHIVE_QA_COMPLETE\n")
+
+source("docs/qa-cda-schema-wrapper.R")
+for(attest in c(FALSE,TRUE)) {
+  s<-fixture(attest); z<-cda_schema_archive_qa(charToRaw(s))
+  stopifnot(z$schema$valid,!z$schema$clinical_validated,!z$schema$signature_verified,
+    identical(z$archive,build_cda_archive(charToRaw(s))),
+    identical(z$schema$input_sha256,z$archive$source_sha256))
+  cat("WRAPPER_POSITIVE",attest,z$schema$input_sha256,"\n")
+}
+guard <- function(s,code) {
+  observed <- tryCatch(cda_schema_archive_qa(charToRaw(s)),cda_xsd_qa_error=identity)
+  stopifnot(inherits(observed,"cda_xsd_qa_error"),identical(observed$code,code),
+    is.null(observed$archive),!grepl("SECRET|DEMO-ARCHIVE",conditionMessage(observed)))
+  cat("WRAPPER_REFUSAL",code,"\n")
+}
+for(n in names(bad)) guard(bad[[n]],"schema_invalid")
+s<-fixture()
+guard(paste0('<!DOCTYPE ClinicalDocument SYSTEM "file:///SECRET">',s),"markup_forbidden")
+guard(paste0('<?xml-stylesheet href="https://example.invalid/SECRET"?>',s),"processing_instruction_forbidden")
+guard(sub('<ClinicalDocument ','<ClinicalDocument xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:hl7-org:v3 https://example.invalid/SECRET" ',s,fixed=TRUE),"schema_hint_forbidden")
+pin_file <- "/tmp/cda-qa/infrastructure/cda/CDA.xsd"
+original <- readBin(pin_file,"raw",n=file.info(pin_file)$size)
+tryCatch({
+  writeBin(c(original,charToRaw("\n")),pin_file)
+  guard(s,"schema_closed_pin")
+},finally=writeBin(original,pin_file))
+stopifnot(cda_schema_archive_qa(charToRaw(s))$schema$valid)
+cat("WRAPPER_QA_COMPLETE\n")

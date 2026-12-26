@@ -1,8 +1,8 @@
 name: CDA normative schema and opaque archive QA
 on:
   push:
-    branches: [qa/cda-normative-schema-archive]
-    paths: ['.github/workflows/cda-normative-schema-qa.yaml','docs/qa-cda-normative.R']
+    branches: [qa/cda-normative-schema-gate]
+    paths: ['.github/workflows/cda-normative-schema-qa.yaml','docs/qa-cda-normative.R','docs/qa-cda-schema-wrapper.R']
 permissions:
   contents: read
 jobs:
