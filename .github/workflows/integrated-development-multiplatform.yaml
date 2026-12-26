@@ -1,0 +1,151 @@
+name: Integrated development cross-platform checks
+on:
+  push:
+    branches: ['qa/integrated-development-multiplatform']
+    paths: ['.github/workflows/integrated-development-multiplatform.yaml','R/**','tests/**','DESCRIPTION','NAMESPACE','man/**','rust/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  FHIRBUILD_CORE_SHA: af19c2e66c9910ada47d05b273dc464cea5b518f
+  FHIRBUILD_VIEWS_SHA: 8c5f4805699398f66080965fe4de7cf87510d8de
+  _R_CHECK_CRAN_INCOMING_REMOTE_: 'false'
+  _R_CHECK_FORCE_SUGGESTS_: 'true'
+jobs:
+  package:
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, r: '4.1'}
+          - {os: macos-latest, r: 'release'}
+          - {os: windows-latest, r: 'release'}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-pandoc@v2
+      - name: Install Linux oldest-R source prerequisites
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libnode-dev libuv1-dev
+      - name: Checkout exact core and strict views sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          fetch_exact "$RUNNER_TEMP/core-candidate" https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          fetch_exact "$RUNNER_TEMP/views-candidate" https://github.com/f-slg/fhirviews.git "$FHIRBUILD_VIEWS_SHA"
+      - name: Install declared dependencies and exact local source candidates
+        shell: Rscript {0}
+        run: |
+          needed <- c("rcmdcheck","testthat","digest","xml2","jsonlite","fhirviews")
+          install.packages(needed)
+          stopifnot(all(vapply(needed,requireNamespace,logical(1),quietly=TRUE)))
+          core <- normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"core-candidate"),winslash="/",mustWork=TRUE)
+          views <- normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"views-candidate"),winslash="/",mustWork=TRUE)
+          install.packages(core,repos=NULL,type="source")
+          install.packages(views,repos=NULL,type="source")
+          # New processes verify installed versions; loaded namespaces from
+          # dependency probing in this process may still be the baseline.
+      - name: Verify exact installed candidate interface
+        shell: Rscript {0}
+        run: |
+          stopifnot(as.character(packageVersion("fhircore"))=="0.1.0",
+                    as.character(packageVersion("fhirviews"))=="0.6.0.9000",
+                    nrow(fhirviews::fhir_mapping_resources())==143L,
+                    "core_model_datatype_elements" %in% getNamespaceExports("fhircore"))
+          print(Sys.info()[c("sysname","release","machine")])
+          print(R.version[c("version.string","arch","platform")])
+      - name: Source R CMD check --as-cran --no-manual without external runner or models
+        shell: Rscript {0}
+        run: |
+          Sys.unsetenv(c("FHIRBUILD_CORE_SHA","FHIRBUILD_CORE_DIRECTORY",
+                         "FHIRBUILD_NATIVE_RUNNER","FHIRBUILD_MODERN_DIRECTORY",
+                         "QA_R4_DIR","QA_R5_DIR"))
+          check <- rcmdcheck::rcmdcheck(args=c("--as-cran","--no-manual"),error_on="warning")
+          cat("CHECK_COUNTS errors=",length(check$errors)," warnings=",length(check$warnings),
+              " notes=",length(check$notes),"\n",sep="")
+          stopifnot(length(check$errors)==0L,length(check$warnings)==0L)
+  native:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build locked Rust CLI and test native contract independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version --verbose
+          cargo test --locked --manifest-path rust/er7/Cargo.toml
+          cargo build --locked --release --manifest-path rust/er7/Cargo.toml --bin fhirbuild-er7
+          exe="$GITHUB_WORKSPACE/rust/er7/target/release/fhirbuild-er7"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe="$exe.exe"; fi
+          test -f "$exe"
+          python rust/er7/tests/adt_cli.py "$exe"
+          python rust/er7/tests/adt_batch_cli.py "$exe"
+          python - "$exe" <<'PY'
+          import runpy,sys
+          ns=runpy.run_path("rust/er7/tests/adt_batch_cli.py")
+          msgs=[]
+          for i in range(1,101):
+              m=ns["fixture"](i,"A01" if i%2 else "A04","I" if i%2 else "O")
+              if i%4==0:
+                  m=m.replace(b"20000229",b"19000229")
+              msgs.append(m)
+          batch=ns["call"](ns["frame"](msgs))
+          assert batch.returncode==0
+          assert batch.stdout==ns["call"](ns["frame"](msgs)).stdout
+          accepted=0
+          for (flag,payload),message in zip(ns["decode"](batch.stdout,msgs),msgs):
+              one=ns["call"](message,batch=False)
+              assert one.returncode in (0,2)
+              assert flag==(b"\x00" if one.returncode==0 else b"\x01")
+              assert payload==(one.stdout if one.returncode==0 else one.stderr)
+              accepted+=flag==b"\x00"
+          assert accepted==75
+          print(f"CLI 100-message parity: {accepted} accepted, {100-accepted} rejected, exact replay PASS")
+          PY
+          echo "FHIRBUILD_NATIVE_RUNNER=$exe" >> "$GITHUB_ENV"
+      - name: Windows R bridge explicitly unsupported
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "SKIP Windows R external-runner adapter is Unix-only; native CLI tested independently."
+      - uses: r-lib/actions/setup-r@v2
+        if: matrix.os == 'macos-latest'
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install R boundary with published baseline imports for macOS native-only smoke
+        if: matrix.os == 'macos-latest'
+        shell: Rscript {0}
+        run: |
+          install.packages(c("testthat","digest","xml2","jsonlite","fhirviews"))
+          install.packages(".",repos=NULL,type="source",dependencies=FALSE)
+      - name: Run macOS Unix R single/batch 100-message parity and hostile frame guards
+        if: matrix.os == 'macos-latest'
+        shell: Rscript {0}
+        env:
+          FHIRBUILD_BATCH_SMOKE: 'true'
+        run: |
+          stopifnot(file.exists(Sys.getenv("FHIRBUILD_NATIVE_RUNNER")))
+          library(fhirbuild)
+          library(testthat)
+          test_dir("tests/testthat",filter="hl7v2",stop_on_failure=TRUE,reporter="summary")
