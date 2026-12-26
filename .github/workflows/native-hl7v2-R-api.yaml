@@ -1,0 +1,40 @@
+name: native-hl7v2-R-api
+on:
+  push:
+    branches: ['experiment/r-hl7v2-api']
+    paths: ['R/**','man/**','tests/**','NAMESPACE','rust/er7/**','.github/workflows/native-hl7v2-R-api.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-hl7v2-R-api-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  r-wrapper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify native component
+        run: |
+          rustc --version
+          cargo test --manifest-path rust/er7/Cargo.toml
+          cargo build --release --manifest-path rust/er7/Cargo.toml --bin fhirbuild-er7
+          python3 rust/er7/tests/adt_cli.py rust/er7/target/release/fhirbuild-er7
+          echo "FHIRBUILD_NATIVE_RUNNER=$GITHUB_WORKSPACE/rust/er7/target/release/fhirbuild-er7" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck
+          needs: check
+          cache: 'false'
+      - name: Test installed public R API with real native runner
+        run: |
+          R CMD INSTALL .
+          Rscript -e 'library(fhirbuild); stopifnot(nzchar(Sys.getenv("FHIRBUILD_NATIVE_RUNNER"))); testthat::test_dir("tests/testthat", filter="hl7v2", stop_on_failure=TRUE)'
+      - name: R CMD check
+        shell: Rscript {0}
+        run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")
