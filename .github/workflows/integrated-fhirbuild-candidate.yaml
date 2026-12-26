@@ -1,0 +1,100 @@
+name: integrated-fhirbuild-candidate
+on:
+  push:
+    branches: ['candidate/integrated-0.2']
+    paths: ['R/**','man/**','tests/**','DESCRIPTION','NAMESPACE','.Rbuildignore','rust/er7/**','.github/workflows/integrated-fhirbuild-candidate.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: integrated-fhirbuild-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integrated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {views: stable, version: '4.0.1'}
+          - {views: candidate, version: '5.0.0'}
+    env:
+      FHIRBUILD_CORE_SHA: 05c2a73b8d82678a2fbaabf9ca66baee63d4e351
+      FHIRBUILD_VIEWS_SHA: 672ada20e29a878cd34ea05a5efcc4d6674c1f09
+      FHIRBUILD_CORE_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify locked native component
+        run: |
+          cargo test --locked --manifest-path rust/er7/Cargo.toml
+          cargo build --locked --release --manifest-path rust/er7/Cargo.toml --bin fhirbuild-er7
+          python3 rust/er7/tests/adt_cli.py rust/er7/target/release/fhirbuild-er7
+          echo "FHIRBUILD_NATIVE_RUNNER=$GITHUB_WORKSPACE/rust/er7/target/release/fhirbuild-er7" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install exact optional core and stable or candidate fhirviews
+        env:
+          VIEW_LANE: ${{ matrix.views }}
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 "$2" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          core="$RUNNER_TEMP/core-candidate"
+          fetch_exact "$core" https://github.com/f-slg/fhircore.git "$FHIRBUILD_CORE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","xml2","testthat","fhirviews","rcmdcheck"))'
+          R CMD INSTALL "$core"
+          if [ "$VIEW_LANE" = candidate ]; then
+            views="$RUNNER_TEMP/views-candidate"
+            fetch_exact "$views" https://github.com/f-slg/fhirviews.git "$FHIRBUILD_VIEWS_SHA"
+            R CMD INSTALL "$views"
+            Rscript -e 'stopifnot(as.character(packageVersion("fhirviews"))=="0.6.0.9000",nrow(fhirviews::fhir_mapping_resources())==143L)'
+            echo "FHIRBUILD_EXPECT_CANDIDATE=true" >> "$GITHUB_ENV"
+          else
+            Rscript -e 'stopifnot(as.character(packageVersion("fhirviews"))=="0.5.1")'
+          fi
+          R CMD INSTALL .
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+      - name: Obtain exact official model inputs and historical Profile (CI only)
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          version=os.environ["FHIRBUILD_CORE_VERSION"]
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              rows={r["version"]:r for r in csv.DictReader(f)}
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"integrated-models"
+          root.mkdir()
+          def fetch(url, dest, expected, limit):
+              subprocess.run(["curl","-fsSL","--retry","2","--max-time","180","--max-filesize",str(limit),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",url,"-o",str(dest)],check=True)
+              with dest.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==expected,"source hash mismatch"
+          with open(os.environ["GITHUB_ENV"],"a") as env:
+              for v, label in [("4.0.1","R4"),("5.0.0","R5")]:
+                  archive=root/(label+".tgz")
+                  package=PACKAGES[v]
+                  fetch(f"https://packages2.fhir.org/packages/{package}/{v}",archive,rows[v]["archive_sha256"],100*1024**2)
+                  env.write(f"FHIRBUILD_{label}_ARCHIVE={archive}\n")
+                  if v==version:
+                      output=root/label
+                      output.mkdir()
+                      extract_selected(archive,output)
+                      env.write(f"FHIRBUILD_CORE_ARCHIVE={archive}\nFHIRBUILD_CORE_DIRECTORY={output}\n")
+              historical=root/"patient-profile.json"
+              fetch("https://hl7.org/fhir/DSTU1/patient.profile.json",historical,"acaf66886c5b60409ce4fed5c8f0e4d8613c66283cc290cf5983c3184c25a819",4*1024**2)
+              env.write(f"FHIRBUILD_DSTU1_PROFILE={historical}\n")
+          PY
+      - name: Exercise installed integrated feature APIs with actual fixtures
+        run: |
+          Rscript -e 'library(fhirbuild); stopifnot(as.character(packageVersion("fhirbuild"))=="0.2.0.9000",all(nzchar(Sys.getenv(c("FHIRBUILD_CORE_DIRECTORY","FHIRBUILD_CORE_SHA","FHIRBUILD_NATIVE_RUNNER","FHIRBUILD_DSTU1_PROFILE","FHIRBUILD_R4_ARCHIVE","FHIRBUILD_R5_ARCHIVE"))))); testthat::test_dir("tests/testthat",stop_on_failure=TRUE)'
+      - name: R CMD check combined package
+        shell: Rscript {0}
+        run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")
