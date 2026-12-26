@@ -77,6 +77,8 @@ modern_generate <- function(type, elements, resource_types, datatype_types, vers
       c("type",if (version=="3.0.2") "eventName" else "name"))
   if (version %in% c("4.0.1","4.3.0","5.0.0","6.0.0-snapshot1"))
     complex_values$Money <- list(value=1L,currency="USD")
+  if(version %in% c("1.0.2","3.0.2"))
+    complex_values$ElementDefinition <- list(path="DemoRecord.syntheticField")
   complex_values <- complex_values[names(complex_values) %in% datatype_types]
   type_codes <- function(row) vapply(row,function(t)
     tryCatch(fhirbuild:::model_types(list(type=list(t)))[[1L]],
@@ -125,7 +127,15 @@ modern_generate <- function(type, elements, resource_types, datatype_types, vers
     for (j in needed) out <- c(out,choose(d,j,path,depth))
     out
   }
-  make_obj(type,0L)
+  out <- make_obj(type,0L)
+  # Two exact historical release-specific, more informative fixtures; never
+  # reinterpret modern Money layout or assert that distinct identities merge.
+  if (version=="1.0.2" && type=="PaymentReconciliation")
+    out$total <- list(value=1L,system="urn:iso:std:iso:4217",code="USD")
+  if (version=="3.0.2" && type=="Linkage")
+    out$item <- list(list(type="source",resource=list(reference="Patient/DEMO-one")),
+                     list(type="alternate",resource=list(reference="Patient/DEMO-two")))
+  out
 }
 
 
@@ -186,5 +196,86 @@ test_that("all exact resource names receive systematic bounded release-specific 
   print(base::table(report$unknown_probe))
   print(base::table(report$id_probe))
   expect_equal(nrow(report),expected[[v]])
-  if (v=="5.0.0") expect_equal(sum(report$generated_status=="supported_subset"),158L)
+  if (v %in% c("1.0.2","3.0.2","5.0.0"))
+    expect_equal(sum(report$generated_status=="supported_subset"),expected[[v]])
+})
+
+test_that("historical DataElement only previews a path-only real ElementDefinition", {
+  model <- modern_model_for_test()
+  v <- model$version
+  skip_if(!v %in% c("1.0.2","3.0.2"),"legacy editions only")
+  catalog <- build_core_catalog(model)
+  dc <- fhircore::core_model_datatypes(model$handle)
+  probe <- modern_generate("DataElement",build_core_elements(model,"DataElement")$elements,
+    catalog$resource_type[!catalog$abstract],dc$datatype[!dc$abstract&dc$kind=="complex-type"],v)
+  run <- function(x,advanced=TRUE) build_release_inspect(model,x,preview=TRUE,datatypes=TRUE,
+    advanced=advanced,integer_decimal=advanced)
+  ok <- run(probe)
+  expect_identical(ok$status,"supported_subset")
+  expect_identical(ok$resource,probe)
+  expected <- if(v=="1.0.2")
+    "sha256:61640b58d862419461956d1e9e9653a69548d5029e8f30a4b59c199829b20a7f" else
+    "sha256:2c800fc363faceee28c9b4592d81b3ea6d9fe805480306e0a897d78c62367038"
+  expect_identical(ok$datatype_fingerprints[["ElementDefinition"]],expected)
+  expect_null(run(probe,FALSE)$resource)
+  bad <- probe; bad$element[[1]] <- list(id="DEMO-no-path")
+  expect_null(run(bad)$resource)
+  bad <- probe; bad$element[[1]]$path <- "not a path"
+  expect_null(run(bad)$resource)
+  bad <- probe; bad$element[[1]]$min <- 1L
+  expect_null(run(bad)$resource)
+  bad <- probe; bad$element[[1]]$path <- 12L
+  expect_null(run(bad)$resource)
+  expect_true("profiles_not_evaluated" %in% ok$conformance)
+})
+
+test_that("DSTU2 PaymentReconciliation total uses exact constrained Quantity profile", {
+  model <- modern_model_for_test()
+  skip_if(model$version!="1.0.2","DSTU2 only")
+  catalog <- build_core_catalog(model)
+  dc <- fhircore::core_model_datatypes(model$handle)
+  probe <- modern_generate("PaymentReconciliation",build_core_elements(model,"PaymentReconciliation")$elements,
+    catalog$resource_type[!catalog$abstract],dc$datatype[!dc$abstract&dc$kind=="complex-type"],model$version)
+  run <- function(x,integer=TRUE) build_release_inspect(model,x,preview=TRUE,datatypes=TRUE,
+    advanced=TRUE,integer_decimal=integer)
+  ok <- run(probe)
+  expect_identical(ok$status,"supported_subset")
+  expect_identical(ok$resource,probe)
+  expect_identical(ok$historical_profile_fingerprints[["DSTU2-Money"]],
+                  "sha256:a779716fd02cf4a1e1ccabcac4b97eeebebafd3dc7d6ed40c72d712baa86e40c")
+  expect_true("Quantity" %in% names(ok$datatype_fingerprints))
+  expect_null(run(probe,FALSE)$resource)
+  for (total in list(list(value=1L,system="http://unitsofmeasure.org",code="mg"),
+                    list(value=1L,code="USD"),
+                    list(value=1L,system="urn:iso:std:iso:4217"),
+                    list(value=1.0,system="urn:iso:std:iso:4217",code="USD"),
+                    list(value=-1L,system="urn:iso:std:iso:4217",code="USD"),
+                    list(value=1L,system="urn:iso:std:iso:4217",code="XXX"))) {
+    bad <- probe; bad$total <- total
+    expect_null(run(bad)$resource)
+  }
+  expect_true("wire_precision_not_evaluated" %in% ok$conformance)
+})
+
+test_that("STU3 Linkage unqualified exact field permits concrete distinct synthetic references only", {
+  model <- modern_model_for_test()
+  skip_if(model$version!="3.0.2","STU3 only")
+  probe <- list(resourceType="Linkage",id="DEMO-links",item=list(
+    list(type="source",resource=list(reference="Patient/DEMO-one")),
+    list(type="alternate",resource=list(reference="Patient/DEMO-two"))))
+  run <- function(x) build_release_inspect(model,x,preview=TRUE,datatypes=TRUE,advanced=TRUE)
+  ok <- run(probe)
+  expect_identical(ok$status,"supported_subset")
+  expect_identical(ok$resource,probe)
+  expect_true("references_not_resolved" %in% ok$conformance)
+  bad <- probe; bad$item <- bad$item[1L]; expect_null(run(bad)$resource)
+  bad <- probe; bad$item[[2]]$type <- "demo"; expect_null(run(bad)$resource)
+  bad <- probe; bad$item[[2]]$resource$reference <- "Patient/DEMO-one"
+  expect_null(run(bad)$resource)
+  bad <- probe; bad$item[[2]]$resource$reference <- "Unknown/DEMO-two"
+  expect_null(run(bad)$resource)
+  bad <- probe; bad$item[[2]]$resource$reference <- "Resource/DEMO-two"
+  expect_null(run(bad)$resource)
+  bad <- probe; bad$item[[2]]$resource$reference <- "https://example.invalid/Patient/DEMO-two"
+  expect_null(run(bad)$resource)
 })
