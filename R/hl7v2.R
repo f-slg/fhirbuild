@@ -22,7 +22,9 @@ hl7v2_read <- function(path, limit) {
 }
 
 hl7v2_json <- function(text) {
-  tryCatch(jsonlite::fromJSON(text, simplifyVector = FALSE),
+  if (!is_scalar_text(text) || !startsWith(trimws(text), "{"))
+    hl7v2_error("runner_invalid_json")
+  tryCatch(jsonlite::parse_json(text, simplifyVector = FALSE),
            error = function(e) hl7v2_error("runner_invalid_json"))
 }
 
@@ -35,9 +37,11 @@ hl7v2_id <- function(x) {
   is_scalar_text(x) && grepl("^DEMO-[A-Za-z0-9.-]{1,59}$", x)
 }
 
-hl7v2_validate <- function(out, adapter) {
+hl7v2_validate <- function(out, adapter, input_sha256) {
+  if (!is.list(out) || !identical(out$input_sha256, input_sha256))
+    hl7v2_error("runner_input_mismatch")
   valid <- function() {
-    if (!hl7v2_object(out, c("target", "mapping", "unmapped",
+    if (!hl7v2_object(out, c("input_sha256", "target", "mapping", "unmapped",
                              "transportMetadataNotMapped", "bundle")) ||
         !identical(out$target, "4.0.1") || !identical(out$mapping, adapter) ||
         !identical(out$unmapped, list()) ||
@@ -107,8 +111,7 @@ hl7v2_validate <- function(out, adapter) {
 hl7v2_runner_error <- function(text) {
   # Whitelist structured codes/positions; never propagate native stdout/stderr,
   # input values, paths or arbitrary messages into R conditions.
-  x <- tryCatch(jsonlite::fromJSON(text, simplifyVector = FALSE),
-                error = function(e) NULL)
+  x <- tryCatch(hl7v2_json(text), error = function(e) NULL)
   codes <- c("input_io", "InvalidLimits", "MessageTooLarge", "InvalidFrame",
     "MissingMsh", "InvalidDelimiters", "InvalidSegment", "TooManySegments",
     "TooManyFields", "TooManyRepetitions", "TooManyComponents",
@@ -129,8 +132,45 @@ hl7v2_runner_error <- function(text) {
   hl7v2_error(x$error, s, f)
 }
 
+# Independently compare critical fields of successful canonical-delimiter
+# synthetic ER7. Do not attempt a second full HL7 parser here.
+hl7v2_source_check <- function(bytes, parsed) {
+  ok <- tryCatch({
+    text <- rawToChar(bytes)
+    lines <- sub("^\n", "", strsplit(text, "\r", fixed = TRUE)[[1L]])
+    lines <- lines[nzchar(lines)]
+    if (length(lines) != 4L || !startsWith(lines[[1L]], "MSH|^~\\&|") ||
+        !startsWith(lines[[3L]], "PID|") || !startsWith(lines[[4L]], "PV1|"))
+      FALSE
+    else {
+      split <- function(i) strsplit(lines[[i]], "|", fixed = TRUE)[[1L]]
+      at <- function(xs, field) if (length(xs) >= field + 1L) xs[[field+1L]] else ""
+      pid <- split(3L); pv <- split(4L); msh <- split(1L)
+      p <- parsed$bundle$entry[[1L]]$resource
+      e <- parsed$bundle$entry[[2L]]$resource
+      ident <- function(x) strsplit(x, "^", fixed = TRUE)[[1L]][[1L]]
+      birth <- at(pid,7L)
+      date <- if (nzchar(birth)) paste(substr(birth,1L,4L),substr(birth,5L,6L),
+                                      substr(birth,7L,8L),sep="-") else NULL
+      g <- at(pid,8L)
+      gender <- if (nzchar(g)) unname(c(M="male",F="female",O="other",U="unknown")[g]) else NULL
+      # MSH indexing is special: MSH-9 is token 9 (MSH-1 is delimiter).
+      event <- strsplit(msh[[9L]], "^", fixed=TRUE)[[1L]][[2L]]
+      expected <- if (identical(event,"A01") && identical(at(pv,2L),"I"))
+        c("in-progress","IMP") else if (identical(event,"A04") && identical(at(pv,2L),"O"))
+        c("planned","AMB") else character()
+      identical(ident(at(pid,3L)), p$id) &&
+        identical(ident(at(pv,19L)), e$id) &&
+        identical(date,p$birthDate) && identical(gender,p$gender) &&
+        identical(expected, c(e$status,e$class$code))
+    }
+  }, error = function(e) FALSE)
+  if (!isTRUE(ok)) hl7v2_error("runner_source_contract_failure")
+  invisible(TRUE)
+}
+
 #' Transform one synthetic HL7 v2.5.1 ADT message to an R4 collection Bundle.
-build_hl7v2 <- function(message, runner, target = "4.0.1") {
+build_hl7v2 <- function(message, runner, target = "4.0.1", runner_sha256 = NULL) {
   adapter <- hl7v2_adapter(target)
   if (is_scalar_text(message)) {
     if (nchar(message, type = "bytes") > 1048576L) hl7v2_error("input_limit")
@@ -141,28 +181,48 @@ build_hl7v2 <- function(message, runner, target = "4.0.1") {
     hl7v2_error("input_limit")
   if (!is_scalar_text(runner) || !file.exists(runner) || dir.exists(runner) ||
       file.access(runner, 1L) != 0L) hl7v2_error("runner_unavailable")
+  if (!requireNamespace("digest", quietly = TRUE)) hl7v2_error("optional_dependency_unavailable")
+  if (.Platform$OS.type != "unix" || !file.exists("/bin/sh"))
+    hl7v2_error("runner_platform_unsupported")
   exe <- tryCatch(normalizePath(runner, mustWork = TRUE),
                   error = function(e) hl7v2_error("runner_unavailable"))
   folder <- tempfile("fhirbuild-native-")
   if (!dir.create(folder, mode = "0700")) hl7v2_error("local_io")
   on.exit(unlink(folder, recursive = TRUE), add = TRUE)
+  # Execute a pinned private copy: no path swap after hash verification.
+  size <- file.info(exe)$size
+  if (is.na(size) || size <= 0L || size > 64 * 1024^2)
+    hl7v2_error("runner_size")
+  binary <- file.path(folder, "runner")
+  if (!file.copy(exe, binary, overwrite = FALSE) || !Sys.chmod(binary, "0700"))
+    hl7v2_error("runner_unavailable")
+  actual_runner_sha256 <- digest::digest(binary, file = TRUE, algo = "sha256")
+  if (!is.null(runner_sha256) && (!is_scalar_text(runner_sha256) ||
+      !identical(runner_sha256, actual_runner_sha256)))
+    hl7v2_error("runner_hash_mismatch")
+  input_sha256 <- digest::digest(bytes, algo = "sha256", serialize = FALSE)
   input <- file.path(folder, "input")
   output <- file.path(folder, "output")
   errors <- file.path(folder, "error")
   status <- tryCatch({
     writeBin(bytes, input)
     if (.Platform$OS.type == "unix") Sys.chmod(input, "0600")
-    suppressWarnings(system2(exe, stdin = input, stdout = output,
-                             stderr = errors, timeout = 10L))
+    suppressWarnings(system2("/bin/sh",
+      args = c("-c", shQuote('ulimit -f 8192 || exit 125; exec "$1"'),
+               "fhirbuild-runner", shQuote(binary)),
+      stdin = input, stdout = output, stderr = errors, timeout = 10L))
   }, error = function(e) hl7v2_error("runner_failed"))
   if (!identical(as.integer(status), 0L)) {
     if (identical(as.integer(status), 124L)) hl7v2_error("runner_timeout")
+    if (identical(as.integer(status), 125L)) hl7v2_error("runner_limit_unavailable")
     hl7v2_runner_error(hl7v2_read(errors, 8192L))
   }
   if (nzchar(hl7v2_read(errors, 8192L))) hl7v2_error("runner_contract_failure")
   raw_json <- hl7v2_read(output, 4194304L)
   parsed <- hl7v2_json(raw_json)
-  hl7v2_validate(parsed, adapter)
+  hl7v2_validate(parsed, adapter, input_sha256)
+  hl7v2_source_check(bytes, parsed)
+  parsed$runner_sha256 <- actual_runner_sha256
   parsed$json <- raw_json
   parsed
 }
