@@ -92,4 +92,18 @@ test_that("literal JSON, runner pin, and input binding fail closed", {
   writeLines(c("#!/bin/sh","cat <<'END_NATIVE_FIXTURE'",counterfeit,
                "END_NATIVE_FIXTURE"),stale)
   expect_identical(code(build_hl7v2(msg_b,stale)),"runner_source_contract_failure")
+  # Counterfeit given-name object cannot pass the R contract even if its value is valid.
+  altered <- a[setdiff(names(a),c("json","runner_sha256"))]
+  altered$bundle$entry[[1L]]$resource$name[[1L]]$given <- list(invalid="DemoGiven")
+  expect_identical(code(fhirbuild:::hl7v2_validate(altered,"synthetic-adt-v1",a$input_sha256)),
+                   "runner_contract_failure")
+  # Name change while retaining exact original input digest fails source check.
+  changed <- a[setdiff(names(a),c("json","runner_sha256"))]
+  changed$bundle$entry[[1L]]$resource$name[[1L]]$given <- list("DemoOther")
+  expect_identical(code(fhirbuild:::hl7v2_source_check(charToRaw(fixture_hl7v2()),changed)),
+                   "runner_source_contract_failure")
+  changed$bundle$entry[[1L]]$resource$name[[1L]]$given <- list("DemoGiven")
+  changed$bundle$entry[[1L]]$resource$name[[1L]]$family <- "DemoOther"
+  expect_identical(code(fhirbuild:::hl7v2_source_check(charToRaw(fixture_hl7v2()),changed)),
+                   "runner_source_contract_failure")
 })
