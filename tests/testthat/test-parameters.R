@@ -1,8 +1,11 @@
 test_that("verified R4 Parameters are separate bounded operation payloads", {
   pin <- Sys.getenv("FHIRBUILD_CORE_SHA")
   directory <- Sys.getenv("FHIRBUILD_CORE_DIRECTORY")
-  skip_if(!nzchar(pin)||!nzchar(directory),"exact local R4 model not provided")
-  model <- build_core_model(directory,"4.0.1",pin)
+  release_directory <- Sys.getenv("FHIRBUILD_RELEASE_R4_DIRECTORY")
+  skip_if(!nzchar(release_directory)&&(!nzchar(pin)||!nzchar(directory)),"exact local R4 model not provided")
+  model <- if(nzchar(release_directory)) build_core_model(release_directory,"4.0.1",NULL,
+    expected_manifest="sha256:610c62e18e2a4b1fc332da171113c4a1556c9a64e3320711bc09bfb1e91a8245")
+    else build_core_model(directory,"4.0.1",pin)
   p <- list(resourceType="Patient",id="DEMO-PARAM",active=TRUE,gender="unknown")
   params <- list(list(name="active",valueBoolean=TRUE),
     list(name="count",valueInteger=2L),list(name="filter",valueString="DEMO"),
