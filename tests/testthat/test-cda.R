@@ -48,6 +48,16 @@ test_that("forbidden XML and unsupported model/version fail closed without data 
     x$code
   }
   f <- cda_fixture()
+  leading_pi <- sub('<?xml version="1.0" encoding="UTF-8"?>',
+    '<?xml-stylesheet type="text/xsl" href="https://example.invalid/stylesheet.xsl"?>',
+    f, fixed=TRUE)
+  expect_identical(code(leading_pi), "processing_instruction_forbidden")
+  expect_identical(code(paste0("<?xml-stylesheet href='https://example.invalid/stylesheet.xsl'?>",f)),
+    "processing_instruction_forbidden")
+  expect_identical(code(sub("<ClinicalDocument", '<?xml-stylesheet href="https://example.invalid/x"?> <ClinicalDocument',
+    f,fixed=TRUE)), "processing_instruction_forbidden")
+  declared <- sub('encoding="UTF-8"','encoding="UTF-8" standalone="yes"',f,fixed=TRUE)
+  expect_identical(build_cda_archive(charToRaw(declared))$target,"4.0.1")
   expect_identical(code(sub("<ClinicalDocument", '<!DOCTYPE ClinicalDocument [<!ENTITY x SYSTEM "file:///SECRET">]><ClinicalDocument', f, fixed=TRUE)),
     "markup_declaration_forbidden")
   expect_identical(code(sub("<ClinicalDocument", '<!DOCTYPE ClinicalDocument SYSTEM "https://example.invalid/SECRET"><ClinicalDocument', f, fixed=TRUE)),
