@@ -222,8 +222,8 @@ terminology checks, security review and receiving-system authorization.
 
 Complementary components: [fhircore](https://github.com/f-slg/fhircore)
 provides exact model metadata and identity contracts; [fhirstack](https://github.com/f-slg/fhirstack)
-checks pinned integration; [fhiromopflow](https://github.com/f-slg/fhiromopflow)
-is a separate synthetic-only OMOP CDM 5.4 preview, not part of the five-package
+checks pinned integration; [fhircdm](https://github.com/f-slg/fhircdm)
+is a separate experimental CDM-oriented package, with OMOP CDM 5.4 as its first bounded synthetic adapter (three tables on main), not part of the five-package
 release freeze. This original package is MIT licensed; independent HL7 standards
 and terminology rights apply. No official HL7/OHDSI affiliation or endorsement
 is represented by the software, and FHIR name permission remains a prerequisite

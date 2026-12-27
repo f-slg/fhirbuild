@@ -166,8 +166,8 @@ Las capacidades dependen del motor instalado, no del número de versión solamen
 
 [fhircore](https://github.com/f-slg/fhircore) centraliza modelos e identidad,
 [fhirstack](https://github.com/f-slg/fhirstack) prueba la integración con pines
-y [fhiromopflow](https://github.com/f-slg/fhiromopflow) es independiente,
-destinado a previsualizaciones OMOP CDM 5.4 sintéticas; no forma parte de
+y [fhircdm](https://github.com/f-slg/fhircdm) es independiente,
+orientado a CDM, con OMOP CDM 5.4 como primer adaptador sintético acotado (tres tablas en main); no forma parte de
 las cinco fuentes congeladas. No incluir datos reales, identificadores clínicos
 ni credenciales en pruebas públicas. Licencia MIT del código original, derechos
 de estándares/terminologías independientes; no representa aval oficial de
