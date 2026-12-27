@@ -1,0 +1,37 @@
+name: Official IPA Patient R4 profile differential and R outcome intake
+on:
+  push:
+    branches: ['qa/official-ipa-profile-outcome']
+    paths: ['tools/qa-ipa-profile/ipa-lock.json','tools/qa-ipa-profile/OfflineIpaProfileValidator.java','tools/qa-ipa-profile/replay.py','tools/qa-ipa-profile/fixtures.R','tools/qa-ipa-profile/intake.R','.github/workflows/qa-ipa-replay.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: f-slg/fhircore
+          ref: afc0e4bfc708881738e5a33929f17806f648e116
+          path: validator-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: f-slg/fhirviews
+          ref: 8c5f4805699398f66080965fe4de7cf87510d8de
+          path: qa-views-source
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Install exact R outcome API and engine sources
+        run: |
+          Rscript -e 'install.packages(c("digest","cli","httr2","jsonlite","rlang","V8"))'
+          R CMD INSTALL qa-views-source
+          R CMD INSTALL .
+      - name: Exact pinned official Validator replay and actual installed R intake
+        run: QA_VALIDATOR_SOURCE="$PWD/validator-source" python3 tools/qa-ipa-profile/replay.py

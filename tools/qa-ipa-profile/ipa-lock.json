@@ -1,0 +1,66 @@
+{
+  "packages": [
+    {
+      "bytes": 203437,
+      "dependencies": [
+        [
+          "hl7.fhir.r4.core",
+          "4.0.1"
+        ],
+        [
+          "hl7.fhir.uv.smart-app-launch",
+          "2.0.0"
+        ],
+        [
+          "hl7.terminology.r4",
+          "5.0.0"
+        ]
+      ],
+      "expanded_bytes": 1457462,
+      "members": 51,
+      "name": "hl7.fhir.uv.ipa",
+      "sha256": "c1f4ab400b0ed06a3a8764f77f44dd17aef040925537dab75dad187c02a77d73",
+      "version": "1.0.0"
+    },
+    {
+      "bytes": 2668,
+      "dependencies": [
+        [
+          "hl7.fhir.r4.core",
+          "4.0.1"
+        ]
+      ],
+      "expanded_bytes": 15470,
+      "members": 8,
+      "name": "hl7.fhir.uv.smart-app-launch",
+      "sha256": "627e7a64e7abe130201fbae2ee7d2cb85d7d94972458d302c4d06d59e2c7d084",
+      "version": "2.0.0"
+    },
+    {
+      "bytes": 5049650,
+      "dependencies": [
+        [
+          "hl7.fhir.r4.core",
+          "4.0.1"
+        ]
+      ],
+      "expanded_bytes": 54797849,
+      "members": 4227,
+      "name": "hl7.terminology.r4",
+      "sha256": "c863bef14eddb01d2884d8f14826b9b152f9fcef6b99e107025136af69ce2c18",
+      "version": "5.0.0"
+    }
+  ],
+  "profile": {
+    "fhir_version": "4.0.1",
+    "identifier_min": 1,
+    "sha256": "7bdde73f51be17727f843f4472481bd9e8de034d73004c5c0b721b3de7021183",
+    "url": "http://hl7.org/fhir/uv/ipa/StructureDefinition/ipa-patient",
+    "version": "1.0.0"
+  },
+  "total_bytes": 21375804,
+  "total_count": 8,
+  "discovery_run": 52030717462,
+  "base_lock_commit": "afc0e4bfc708881738e5a33929f17806f648e116",
+  "trust": "observed_public_registry_bytes_not_publisher_attestation"
+}
