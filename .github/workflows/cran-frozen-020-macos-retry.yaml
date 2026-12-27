@@ -1,0 +1,83 @@
+name: Frozen 0.2.0 macOS HTML Tidy retry (no submission)
+on:
+  push:
+    branches: ['qa/cran-frozen-020-fresh']
+    paths: ['.github/workflows/cran-frozen-020-macos-retry.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            r: release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      _R_CHECK_CRAN_INCOMING_REMOTE_: 'false'
+      _R_CHECK_FORCE_SUGGESTS_: 'true'
+      BUILD_SHA: 5daf912fe55df48e7f20b7c8cda103540d83495c
+      CORE_SHA: af19c2e66c9910ada47d05b273dc464cea5b518f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5daf912fe55df48e7f20b7c8cda103540d83495c
+          path: build-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: f-slg/fhircore
+          ref: af19c2e66c9910ada47d05b273dc464cea5b518f
+          path: core-source
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-pandoc@v2
+      - name: Linux system headers for source dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libnode-dev libuv1-dev
+      - uses: r-lib/actions/setup-tinytex@v2
+      - name: Stage current HTML Tidy (not old system tidy)
+        shell: bash
+        run: |
+          brew install tidy-html5
+          bin="$(brew --prefix tidy-html5)/bin"
+          "$bin/tidy" -v
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Stage TeX manual fonts
+        shell: bash
+        run: |
+          tlmgr install inconsolata helvetic courier times makeindex
+          pdflatex --version
+      - name: Check exact sources and stage published CRAN dependencies only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C build-source rev-parse HEAD)" = "$BUILD_SHA"
+          test "$(git -C core-source rev-parse HEAD)" = "$CORE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","xml2","testthat","fhirviews"), dependencies=NA); stopifnot(as.character(packageVersion("fhirviews"))=="0.5.1",is.null(packageDescription("fhirviews")$RemoteSha)); print(R.version)'
+          R CMD build core-source
+          R CMD INSTALL fhircore_0.1.0.tar.gz
+          Rscript -e 'stopifnot(as.character(packageVersion("fhircore"))=="0.1.0",is.null(packageDescription("fhircore")$RemoteSha)); print(packageVersion("fhirviews")); print(packageVersion("fhircore")); print(installed.packages()[,c("Package","Version")])'
+      - name: Build and inspect ordinary source (no experimental code promotion)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git -C build-source status --porcelain)"
+          R CMD build build-source
+          Rscript -e 'p <- "fhirbuild_0.2.0.tar.gz"; n<-untar(p,list=TRUE); stopifnot(file.exists(p),!any(grepl("^fhirbuild/(rust/|tools/|docs/|[.]github/|CRAN-PREFLIGHT[.]md|cran-comments[.]md)",n)),!any(grepl("[.](exe|dll|so|dylib)$",n))); cat("SOURCE_BYTES=",file.info(p)$size," SOURCE_SHA256=",digest::digest(file=p,algo="sha256"),"\n",sep=""); print(n)'
+      - name: As CRAN including full manual (remote incoming disabled, no external data or runner)
+        shell: bash
+        run: |
+          set -euo pipefail
+          R CMD check --as-cran fhirbuild_0.2.0.tar.gz
+          grep -E '^Status:' fhirbuild.Rcheck/00check.log
+          grep -q '^Status: OK' fhirbuild.Rcheck/00check.log
+          Rscript -e 'p <- "fhirbuild.Rcheck/fhirbuild-manual.pdf"; stopifnot(file.exists(p),file.info(p)$size>1000); cat("MANUAL_BYTES=",file.info(p)$size," MANUAL_SHA256=",digest::digest(file=p,algo="sha256"),"\n",sep="")'
