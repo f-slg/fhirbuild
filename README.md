@@ -205,6 +205,61 @@ the ordinary proposed R source package excludes the Rust lab. No compilation
 or model fetch from package installation. Independently approve runner bytes
 before use; hashes do not establish clinical authenticity or anonymity.
 
+### Recent reproducible QA — updated 2026-12-27 (UTC)
+
+These milestones use isolated developer/QA branches, **not main or the proposed
+0.2.0 frozen tarball**. Public workflows install pinned R sources in a
+temporary library. R remains the user-facing language; compiled components are
+optional internal implementation experiments.
+
+| Experiment | Exact evidence, scope and limit |
+|---|---|
+| Phase 2 integrated R developer source | [7e722bcc](https://github.com/f-slg/fhirbuild/tree/7e722bccce608be7ac301051a728b58601576bc0), [CI 52022656023](https://github.com/f-slg/fhirbuild/actions/runs/52022656023), exact core 429a67d and views 8c5f480. Explicit provider pins, source/graph/terminology contracts, R4 source adapters and offline outcome reporting. Not a release. |
+| Narrow HL7 v2.5.1 A01/I → R5 5.0.0 | [Developer API and fixture](https://github.com/f-slg/fhirbuild/blob/bbbfefebb8524e89b0b90cfec64387d22a60fac0/tests/testthat/test-hl7v2-r5-adt.R), [CI 52024789673](https://github.com/f-slg/fhirbuild/actions/runs/52024789673) 46 aggregate R assertions. Only synthetic inpatient admission Patient + Encounter with exact identity, version-specific repeating class CodeableConcept, source hash and closed collection. The independently replayed original wire (SHA256 `18b36c0307b1b23734a349b0a6d6b8620747c3da025311009e0478ef4af3ce9d`) was checked without reserialization by official Validator 7.0.11 against six exact cached packages [CI 52025221925](https://github.com/f-slg/fhircore/actions/runs/52025221925): zero errors/fatal, four retained warnings (synthetic identifier URI and narrative), one error in dangling-reference control. No general HL7 v2/R4→R5 or clinical conversion. |
+| Internal Rust ER7 from R | [Portability evidence](https://github.com/f-slg/fhirbuild/blob/qa/internal-er7-rcall-portability/docs/QA-INTERNAL-ER7-PORTABILITY.md), [CI 52022267886](https://github.com/f-slg/fhirbuild/actions/runs/52022267886) exact `6ad78f0f4a567eb5414a3137b42e10ef03810fe2`: Linux R4.1.3 x86_64, Windows R4.6.2 UCRT GNU Rtools, macOS R4.6.2 ARM64, all 3 actual registered .Call paths passed. Each 20 ADT (15 accepted/5 refused), 3 ORU exact-wire positives, 10 malformed + 10 direct ABI refusals, stale/tampered-source controls and GC stress, equal portable digests. Temporary static Rust library; no external native executable in this test and **not installed** with fhirbuild. Earlier separate Linux [CI 52019488424](https://github.com/f-slg/fhirbuild/actions/runs/52019488424) internal/single/batch parity with 100 ADT and 7 ORU showed internal ADT 0.312 s vs single 1.178 s vs batch 0.305 s on one runner. These are bounded synthetic measurements, not global speed or a production SLA. |
+| CDA R2 normative XSD prearchive | [QA wrapper report](https://github.com/f-slg/fhirbuild/blob/qa/cda-normative-schema-gate/docs/CDA-XSD-PREARCHIVE-GATE-QA.md), [CI 52024630846](https://github.com/f-slg/fhirbuild/actions/runs/52024630846) exact `bec604dbfe660faacd9c56b1bf76a76401e04da7`. Six exact local XSD hashes, two synthetic positive XML archived with original bytes retained; four schema-invalid and DTD/PI/caller-schema-location controls refused before archive, tampered XSD refused. Wrapper sourced only in isolated QA; the public installed archive API is unchanged. No template, signature, semantic or clinical transformation. |
+| Published IPA Patient STU1 1.0.0 (R4) | [Published profile](https://hl7.org/fhir/uv/ipa/STU1/StructureDefinition-ipa-patient.html), [experiment report](https://github.com/f-slg/fhirbuild/blob/qa/official-ipa-profile-outcome/docs/QA-IPA-PROFILE-OUTCOME.md), [CI 52031133781](https://github.com/f-slg/fhirbuild/actions/runs/52031133781), exact `d858c08dd3facb08946afc0f395615a70816da0b`. Official Validator 7.0.11 loaded eight SHA-pinned packages, no egress or terminology server: base Patient missing identifier 0E/1W; IPA positive 0E/3W; IPA-declared Patient missing identifier 1E/2W. Installed `build_outcome_report()` preserved raw issues, exact input/outcome/profile configuration hashes and quarantined the negative case; stale/wrong evidence refused. API does not execute the validator or attest external provenance. IPA is the declared profile in the published Vulcan RWD Patient example, not a claim of complete IPA/Vulcan implementation. |
+
+#### Explicitly opt-in R5 preview (development API only)
+
+Use a fresh isolated R library; the exact candidate requires the pinned
+upstream development sources, an independently obtained and extracted
+official R5 model, and a locally built and explicitly approved native runner.
+Do not substitute mutable branch tips or automatically fetch external models,
+run arbitrary programs, or send source messages to a service.
+
+```r
+# Review sources and dependencies separately before staging these exact candidates.
+remotes::install_github("f-slg/fhirviews",
+    ref = "8c5f4805699398f66080965fe4de7cf87510d8de", upgrade = "never")
+remotes::install_github("f-slg/fhircore",
+    ref = "429a67d2ad7d8d9bf42ba85bcd0937fdb763a607", upgrade = "never")
+remotes::install_github("f-slg/fhirbuild",
+    ref = "bbbfefebb8524e89b0b90cfec64387d22a60fac0", upgrade = "never")
+library(fhirbuild)
+m <- build_core_model("local/r5/package", "5.0.0",
+    candidate_sha = "429a67d2ad7d8d9bf42ba85bcd0937fdb763a607",
+    expected_manifest =
+      "sha256:f5f9b92e2c9556f82891795bf0d18b870019a4e296ea8b3d456efd440f95b2e1")
+# Only after independently staging the reviewed runner and its SHA:
+# result <- build_hl7v2_r5_adt(message, m, runner, approved_runner_sha256)
+# result$bundle_json
+# result$ledger
+```
+
+See the [R5 adapter notes](https://github.com/f-slg/fhirbuild/blob/experiment/native-adt-r5-admission/docs/EXPERIMENT-ADT-R5-ADMISSION.md)
+for the fictional fixture, explicit exclusions and source ledger. Its own
+`official_validator = "not_run"` status is intentional; the independent
+exact-wire replay above is separate evidence. For the internal Rust QA see the
+pinned CI build/lock steps: vetted crate sources are staged before locked
+offline compilation; Linux no-egress was tested, Windows/macOS no OS-level
+network isolation claimed. Shipping a native module requires a separate
+[CRAN Rust packaging](https://cran.r-project.org/web/packages/using_rust.html)
+rights/vendor/toolchain review and source tests. The proposed stable tarball
+still contains no Rust lab. CDA and IPA reproduction steps live in their QA
+reports and workflows; schema/IG/validator dependencies are pinned, staged
+outside R package installation and not committed as copied external content.
+
 ### Validator outcomes, not a certification badge
 
 A separate [official offline R4 Validator 7.0.11 replay](https://github.com/f-slg/fhircore/blob/qa/final-five-source-freeze-no-submission/docs/OFFICIAL-VALIDATOR-R4-ALL-146.md)

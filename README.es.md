@@ -164,6 +164,57 @@ Las capacidades dependen del motor instalado, no del número de versión solamen
   Las pruebas no certifican conformidad global, clínica, privacidad,
   seguridad institucional, producción ni autorización gubernamental.
 
+### QA reproducible reciente — actualizado 2026-12-27 (UTC)
+
+Estas evidencias pertenecen a ramas aisladas de desarrollo/QA, **no a main ni
+al tarball 0.2.0 congelado**. R sigue siendo la interfaz pública; los módulos
+nativos son experimentos internos opcionales.
+
+| Experimento | Evidencia exacta y límites |
+|---|---|
+| Fase 2 de desarrollo integrada | [7e722bcc](https://github.com/f-slg/fhirbuild/tree/7e722bccce608be7ac301051a728b58601576bc0), [CI 52022656023](https://github.com/f-slg/fhirbuild/actions/runs/52022656023), core 429a67d y views 8c5f480 exactos. Contrato de proveedor/modelo, identidad/grafo, adaptadores R4 e informes OperationOutcome sin red. No publicación. |
+| HL7 v2.5.1 A01/I → R5 5.0.0 | [API y fixture](https://github.com/f-slg/fhirbuild/blob/bbbfefebb8524e89b0b90cfec64387d22a60fac0/tests/testthat/test-hl7v2-r5-adt.R), [CI 52024789673](https://github.com/f-slg/fhirbuild/actions/runs/52024789673), 46 aserciones R agregadas. Solo admisión hospitalaria ficticia Patient + Encounter, class como CodeableConcept repetible, identidad y huellas. El wire exacto generado (SHA256 `18b36c0307b1b23734a349b0a6d6b8620747c3da025311009e0478ef4af3ce9d`) se comprobó sin reserialización con Validator oficial 7.0.11 y seis paquetes fijados [CI independiente 52025221925](https://github.com/f-slg/fhircore/actions/runs/52025221925): cero errores/fatales, cuatro advertencias conservadas de URI ficticia/narrativa; control de referencia ausente, un error. No conversor general HL7 v2/R4→R5. |
+| Rust interno desde R | [Informe de portabilidad](https://github.com/f-slg/fhirbuild/blob/qa/internal-er7-rcall-portability/docs/QA-INTERNAL-ER7-PORTABILITY.md), [CI 52022267886](https://github.com/f-slg/fhirbuild/actions/runs/52022267886), exacto `6ad78f0f4a567eb5414a3137b42e10ef03810fe2`, 3/3 rutas .Call reales: Linux R4.1.3 x86_64, Windows R4.6.2 UCRT GNU Rtools, macOS R4.6.2 ARM64. Cada una 20 ADT (15 aceptados, 5 rechazados), 3 ORU exactos, 10 entradas malformadas, 10 rechazos ABI y controles de origen/GC; mismas huellas portables. Biblioteca temporal estática sin ejecutable externo; no instalada por el paquete. [CI Linux previo 52019488424](https://github.com/f-slg/fhirbuild/actions/runs/52019488424): paridad 100 ADT y 7 ORU, ADT interno 0.312 s, individual 1.178 s, lote 0.305 s en un runner; no equivale a rendimiento global o SLA. |
+| CDA R2 XSD normativo antes del archivo | [Informe QA](https://github.com/f-slg/fhirbuild/blob/qa/cda-normative-schema-gate/docs/CDA-XSD-PREARCHIVE-GATE-QA.md), [CI 52024630846](https://github.com/f-slg/fhirbuild/actions/runs/52024630846), exacto `bec604dbfe660faacd9c56b1bf76a76401e04da7`. Seis huellas XSD locales, dos XML sintéticos admitidos con bytes originales, cuatro casos inválidos y controles DTD/PI/schemaLocation rechazados antes del archivo; XSD alterado también rechazado. Wrapper opt-in de QA, no API instalada, no valida firmas, plantillas ni equivalencia clínica. |
+| Perfil publicado IPA Patient STU1 1.0.0 R4 | [Perfil oficial](https://hl7.org/fhir/uv/ipa/STU1/StructureDefinition-ipa-patient.html), [informe](https://github.com/f-slg/fhirbuild/blob/qa/official-ipa-profile-outcome/docs/QA-IPA-PROFILE-OUTCOME.md), [CI 52031133781](https://github.com/f-slg/fhirbuild/actions/runs/52031133781), exacto `d858c08dd3facb08946afc0f395615a70816da0b`. Validator oficial 7.0.11, ocho paquetes con huellas, sin salida de red/servidor terminológico. Patient base sin identifier 0E/1W; IPA positivo 0E/3W; IPA sin identifier 1E/2W. La API instalada `build_outcome_report()` vinculó bytes y configuración de perfil, conservó incidencias y puso el negativo en cuarentena; evidencia obsoleta/incompatible rechazada. No ejecuta el validador ni certifica autenticidad externa. IPA aparece declarado en el ejemplo Patient del Vulcan RWD publicado, no equivale a implementación completa IPA/Vulcan. |
+
+#### Ejemplo R5 opt-in (solo fuente experimental)
+
+Requiere biblioteca R aislada, revisión independiente de las dependencias,
+modelo oficial R5 extraído y verificado localmente, runner compilado de
+confianza con SHA aprobado. No supone descarga automática de modelos ni
+ejecución de programas arbitrarios.
+
+```r
+remotes::install_github("f-slg/fhirviews",
+    ref = "8c5f4805699398f66080965fe4de7cf87510d8de", upgrade = "never")
+remotes::install_github("f-slg/fhircore",
+    ref = "429a67d2ad7d8d9bf42ba85bcd0937fdb763a607", upgrade = "never")
+remotes::install_github("f-slg/fhirbuild",
+    ref = "bbbfefebb8524e89b0b90cfec64387d22a60fac0", upgrade = "never")
+library(fhirbuild)
+modelo <- build_core_model("local/r5/package", "5.0.0",
+    candidate_sha = "429a67d2ad7d8d9bf42ba85bcd0937fdb763a607",
+    expected_manifest =
+      "sha256:f5f9b92e2c9556f82891795bf0d18b870019a4e296ea8b3d456efd440f95b2e1")
+# Solo tras preparar el runner y validar sus bytes:
+# resultado <- build_hl7v2_r5_adt(mensaje, modelo, runner, sha_runner_aprobado)
+# resultado$bundle_json
+# resultado$ledger
+```
+
+La [documentación del adaptador R5](https://github.com/f-slg/fhirbuild/blob/experiment/native-adt-r5-admission/docs/EXPERIMENT-ADT-R5-ADMISSION.md)
+contiene fixture ficticio, exclusiones y trazabilidad. Su estado
+`official_validator = "not_run"` es intencional: el replay independiente del
+wire exacto se informa arriba. Los pasos CI de Rust preparan dependencias
+verificadas antes de compilar offline; Linux sin salida de red,
+Windows/macOS sin afirmación de aislamiento a nivel SO. Antes de incorporar el
+módulo se requiere revisar [requisitos CRAN de Rust](https://cran.r-project.org/web/packages/using_rust.html),
+derechos, vendoring, toolchain y fuentes. El tarball estable propuesto sigue sin
+laboratorio Rust. Consulte los informes y workflows de QA para CDA/IPA; los
+modelos, XSD e IG externos se preparan aparte con huellas, no se redistribuyen
+como contenido copiado del paquete.
+
 [fhircore](https://github.com/f-slg/fhircore) centraliza modelos e identidad,
 [fhirstack](https://github.com/f-slg/fhirstack) prueba la integración con pines
 y [fhircdm](https://github.com/f-slg/fhircdm) es independiente,
