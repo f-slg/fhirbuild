@@ -1,0 +1,22 @@
+name: Discover published IPA Patient exact profile closure
+on:
+  push:
+    branches: ['qa/official-ipa-profile-outcome']
+    paths: ['tools/qa-ipa-profile/discover.py','.github/workflows/qa-ipa-discovery.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: f-slg/fhircore
+          ref: afc0e4bfc708881738e5a33929f17806f648e116
+          path: validator-source
+          persist-credentials: false
+      - name: Observe official versioned package metadata and profile checksum
+        run: QA_VALIDATOR_SOURCE="$PWD/validator-source" python3 tools/qa-ipa-profile/discover.py
