@@ -1,6 +1,6 @@
 # fhirbuild
 
-**Construcción de recursos HL7 FHIR R4 vinculados, a partir de mapeos
+**Construcción de recursos HL7® FHIR® R4 vinculados, a partir de mapeos
 tabulares explícitos; comprobación del grafo y preparación de artefactos
 locales de interoperabilidad.**
 
@@ -226,3 +226,5 @@ HL7/OHDSI. Permiso del nombre FHIR pendiente para publicación formal.
 
 Consulte los criterios y las limitaciones de la [hoja de ruta](ROADMAP.md).
 No publique registros clínicos reales o credenciales en issues. Licencia MIT.
+
+HL7® y FHIR® son marcas registradas de Health Level Seven International. Su uso no constituye respaldo de HL7.

@@ -3,7 +3,7 @@
 [![R-CMD-check](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
-**Build linked HL7 FHIR R4 resources from explicit tabular mappings, verify
+**Build linked HL7® FHIR® R4 resources from explicit tabular mappings, verify
 their graph, and produce reproducible local interchange artifacts.**
 
 [Español](README.es.md) · [Roadmap](ROADMAP.md)
@@ -309,3 +309,5 @@ For usage questions or bugs, supply a minimal **synthetic** reproducer.
 Never post health records, real patient identifiers, tokens or credentials.
 HL7 FHIR is a standard of HL7 International; use of the name does not imply
 official endorsement. MIT licensed.
+
+HL7® and FHIR® are registered trademarks of Health Level Seven International. Their use does not constitute endorsement by HL7.
