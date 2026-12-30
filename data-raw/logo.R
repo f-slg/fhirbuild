@@ -3,7 +3,7 @@
 
 library(grid)
 
-rojo   <- "#B00B1C"
+fondo  <- "#B4480F"
 dorado <- "#FDBF2D"
 blanco <- "#FFFFFF"
 
@@ -43,7 +43,7 @@ grid.newpage()
 pushViewport(viewport(xscale = c(0, 1040), yscale = c(0, 1200)))
 ang <- pi / 2 + (0:5) * pi / 3
 grid.polygon(520 + 596 * cos(ang), 600 + 596 * sin(ang), default.units = "native", gp = gpar(fill = dorado, col = NA))
-grid.polygon(520 + 566 * cos(ang), 600 + 566 * sin(ang), default.units = "native", gp = gpar(fill = rojo, col = NA))
+grid.polygon(520 + 566 * cos(ang), 600 + 566 * sin(ang), default.units = "native", gp = gpar(fill = fondo, col = NA))
 
 # Ícono: de una tabla a un recurso FHIR
 tabla(265, 760)
