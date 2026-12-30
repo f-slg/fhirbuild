@@ -6,3 +6,4 @@
 ^CONTRIBUTING\.md$
 ^SECURITY\.md$
 ^\.gitignore$
+^data-raw$
