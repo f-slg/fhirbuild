@@ -22,7 +22,8 @@ baseline_types <- c("Patient", "Observation", "Encounter", "Condition",
 # Newer versions of fhirviews say which types they can build.
 supported_types <- function() {
   if (!"fhir_mapping_resources" %in% getNamespaceExports("fhirviews")) return(baseline_types)
-  as.character(unlist(getExportedValue("fhirviews", "fhir_mapping_resources")()))
+  # A table whose other columns say how much each type has been tested.
+  as.character(getExportedValue("fhirviews", "fhir_mapping_resources")()$resource)
 }
 
 #' Declare an explicit R4 mapping.
@@ -137,14 +138,20 @@ inspect_graph <- function(resources, policy) {
     internal <- refs$target %in% keys
     relative <- grepl("^[A-Z][A-Za-z0-9]*/[A-Za-z0-9.-]{1,64}$",
                      refs$target)
-    # Versioned, contained, and URN references are not resolved by this MVP.
+    # A "#id" must name a resource contained in the same root resource.
+    held <- lapply(resources, function(r) {
+      vapply(r[["contained"]], function(x) paste0("#", x[["id"]]), character(1))
+    })
+    contained <- unlist(Map(function(target, i) target %in% held[[i]],
+                            refs$target, match(refs$source, keys)), use.names = FALSE)
+    # Versioned and URN references are not resolved by this MVP.
     # Only explicit absolute HTTP(S) or simple relative targets can be
     # deferred to an external environment.
     external_url <- grepl("^https?://[^[:space:]]+$", refs$target)
-    malformed <- !(relative | external_url)
-    refs$resolution <- ifelse(internal, "local", ifelse(
-      relative, "missing", ifelse(external_url, "external", "unsupported")))
-    bad <- malformed | (!internal & policy == "closed")
+    malformed <- !(relative | external_url | contained)
+    refs$resolution <- ifelse(internal, "local", ifelse(contained, "contained", ifelse(
+      relative, "missing", ifelse(external_url, "external", "unsupported"))))
+    bad <- malformed | (!internal & !contained & policy == "closed")
     if (any(bad)) {
       fail(paste0("Graph has ", sum(bad),
                   " unresolved or unsupported literal reference(s)."),

@@ -55,8 +55,8 @@ contacted. Not needed for NDJSON.}
 The package verifies uniqueness of \code{resourceType/id} across source
 groups and checks simple relative literal references in memory. Reused ids
 across different resource types are permitted. It does not resolve
-identifier-only references, contained resources, URNs, or versioned
-relative references; it does not verify arbitrary absolute URLs.
+identifier-only references, URNs, or versioned relative references. A
+\code{#id} reference must name a resource contained in the same resource. It does not verify arbitrary absolute URLs.
 The graph is not a comprehensive FHIR validator. The dependency checks
 structural mappings; profile invariants and terminology need an external
 validator configured for the receiving environment.

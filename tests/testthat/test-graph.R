@@ -48,7 +48,7 @@ test_that("construction preserves identities, reference resolution and decimal s
 })
 
 test_that("mapping and source errors are rejected", {
-  expect_error(build_mapping("MedicationRequest", c(id = "id")),
+  expect_error(build_mapping("Bundle", c(id = "id")),
                class = "fhirbuild_mapping_error")
   expect_error(build_mapping("Patient", c(id = "pid", id = "other")),
                class = "fhirbuild_mapping_error")
@@ -99,4 +99,31 @@ test_that("the types come from fhirviews when it lists them", {
   expect_true(all(c("Patient", "Observation") %in% fhirbuild:::supported_types()))
   expect_error(build_mapping("Nada", c(id = "id")), class = "fhirbuild_mapping_error")
   expect_error(build_mapping(NA_character_, c(id = "id")), class = "fhirbuild_mapping_error")
+})
+
+test_that("every supported type is a resource type", {
+  types <- fhirbuild:::supported_types()
+  expect_true(all(grepl("^[A-Z][A-Za-z]+$", types)))
+  expect_false(anyDuplicated(types) > 0L)
+})
+
+test_that("contained resources are resolved inside their own resource", {
+  skip_if_not("fhir_mapping_resources" %in% getNamespaceExports("fhirviews"),
+              "this fhirviews does not build contained resources")
+  medication <- function(link) build_graph(list(
+    patients = patient_source(),
+    requests = build_source(
+      data.frame(id = "demo-m1", patient = "demo-p1", drug = "Demo"),
+      build_mapping("MedicationRequest",
+        fields = c(id = "id", "subject.reference" = "patient", "contained[0].code.text" = "drug"),
+        constants = list(status = "active", intent = "order",
+          "contained[0].resourceType" = "Medication", "contained[0].id" = "med",
+          "medicationReference.reference" = link),
+        references = c("subject.reference" = "Patient")))))
+  refs <- build_manifest(medication("#med"))$references
+  expect_setequal(refs$resolution, c("local", "contained"))
+  expect_error(medication("#other"))
+  # The graph check itself, without the one of fhirviews.
+  loose <- list(list(resourceType = "Patient", id = "a", link = list(list(other = list(reference = "#x")))))
+  expect_error(fhirbuild:::inspect_graph(loose, "allow_external"), class = "fhirbuild_reference_error")
 })
