@@ -1,4 +1,4 @@
-# fhirbuild
+# fhirbuild <img src="man/figures/logo.png" align="right" height="120" alt="Logotipo hexagonal de fhirbuild" />
 
 **Construcción de recursos HL7® FHIR® R4 vinculados, a partir de mapeos
 tabulares explícitos; comprobación del grafo y preparación de artefactos
