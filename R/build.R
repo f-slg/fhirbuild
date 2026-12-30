@@ -16,14 +16,20 @@ is_named_unique <- function(x) {
     all(nzchar(nm)) && !anyDuplicated(nm))
 }
 
-supported_types <- c("Patient", "Observation", "Encounter", "Condition",
-                     "Immunization", "Specimen", "DiagnosticReport")
+baseline_types <- c("Patient", "Observation", "Encounter", "Condition",
+                    "Immunization", "Specimen", "DiagnosticReport")
+
+# Newer versions of fhirviews say which types they can build.
+supported_types <- function() {
+  if (!"fhir_mapping_resources" %in% getNamespaceExports("fhirviews")) return(baseline_types)
+  as.character(unlist(getExportedValue("fhirviews", "fhir_mapping_resources")()))
+}
 
 #' Declare an explicit R4 mapping.
 build_mapping <- function(resource, fields = character(), constants = list(),
                           references = character()) {
-  if (!is_scalar_text(resource) || !resource %in% supported_types) {
-    fail("Resource type is outside the seven-type baseline.",
+  if (!is_scalar_text(resource) || !resource %in% supported_types()) {
+    fail("Resource type is not supported by the installed fhirviews.",
          "fhirbuild_mapping_error")
   }
   if (!is.character(fields) || anyNA(fields) ||
@@ -103,7 +109,7 @@ resource_keys <- function(resources) {
   keys <- vapply(resources, function(r) {
     type <- r[["resourceType"]]
     id <- r[["id"]]
-    if (!is_scalar_text(type) || !type %in% supported_types ||
+    if (!is_scalar_text(type) || !type %in% supported_types() ||
         !is_scalar_text(id) || !grepl("^[A-Za-z0-9.-]{1,64}$", id)) {
       fail("Every resource needs a supported R4 type and a valid logical id.",
            "fhirbuild_identity_error")
