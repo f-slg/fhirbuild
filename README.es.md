@@ -55,11 +55,21 @@ build_bundle_json(grafo, base_url = "https://example.invalid/fhir")
 build_write(grafo, "demo.ndjson")
 ```
 
-El conjunto admite siete tipos R4 en esta primera versión: Patient,
-Observation, Encounter, Condition, Immunization, Specimen y
-DiagnosticReport. Comprueba identidades repetidas entre tablas y las
-referencias literales relativas. Conserva el orden y los decimales
-serializados cuando se dispone de su representación original.
+Los tipos R4 admitidos dependen de la versión instalada de `fhirviews`.
+Si esta no ofrece un catálogo, se admiten Patient, Observation, Encounter,
+Condition, Immunization, Specimen y DiagnosticReport. Se comprueban las
+identidades repetidas entre tablas y las referencias literales relativas.
+Se conservan el orden y los decimales cuando se dispone de su representación
+original.
+
+Si el constructor admite recursos contenidos, `#id` se resuelve dentro del
+recurso que los contiene y `#` permite que un recurso contenido apunte a su
+contenedor. El manifiesto registra `contained` y `container`, respectivamente.
+Según las [reglas de referencias de R4](https://hl7.org/fhir/R4/references.html),
+un enlace a un recurso tiene un tratamiento distinto del de una URI.
+Por ejemplo, la dirección del material educativo de una vacuna en
+[`Immunization.education.reference`](https://hl7.org/fhir/R4/immunization-definitions.html#Immunization.education.reference)
+se conserva en el Bundle sin crear una relación en el grafo.
 
 Se comprueba que el ejemplo maneje exclusivamente datos ficticios.
 La política por defecto rechaza referencias sin resolver.
@@ -67,8 +77,10 @@ La política explícita `allow_external` deja constancia de referencias
 relativas ausentes o HTTP(S) externas sin resolverlas ni acceder a ellas.
 
 Los Bundles no vacíos requieren una raíz RESTful explícita para generar
-identidades fullUrl no versionadas; el ejemplo usa un dominio reservado.
-No se accede a ese dominio.
+identidades fullUrl sin versión. La raíz HTTP(S) debe omitir credenciales,
+parámetros de consulta, fragmentos y segmentos de historial. El puerto
+opcional debe estar entre 1 y 65535. El ejemplo usa un dominio reservado al
+que no se accede.
 
 El Bundle de tipo `transaction` es una previsualización con solicitudes
 PUT, que **podrían reemplazar recursos** si se enviaran a un servidor.

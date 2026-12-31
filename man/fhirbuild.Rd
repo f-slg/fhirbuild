@@ -25,8 +25,9 @@ build_write(graph, path, format = c("ndjson", "collection", "transaction"),
             overwrite = FALSE, base_url = NULL)
 }
 \arguments{
-\item{resource}{One supported FHIR R4 resource type: Patient, Observation,
-Encounter, Condition, Immunization, Specimen or DiagnosticReport.}
+\item{resource}{One FHIR R4 resource type supported by the installed
+fhirviews. Versions without a resource catalog support Patient, Observation,
+Encounter, Condition, Immunization, Specimen and DiagnosticReport.}
 \item{fields}{Named character vector whose names are FHIR JSON target
 paths and whose values are source-column names.}
 \item{constants}{Named list of fixed target values.}
@@ -55,8 +56,22 @@ contacted. Not needed for NDJSON.}
 The package verifies uniqueness of \code{resourceType/id} across source
 groups and checks simple relative literal references in memory. Reused ids
 across different resource types are permitted. It does not resolve
-identifier-only references, URNs, or versioned relative references. A
-\code{#id} reference must name a resource contained in the same resource. It does not verify arbitrary absolute URLs.
+identifier-only references, URNs, or versioned relative references.
+A \code{#id} reference is local to its host resource (resolution
+\code{"contained"}). Within a contained resource, \code{#} points back to
+the host (resolution \code{"container"}). Duplicate fragment ids in one host
+and nested contained resources are rejected. An explicit \code{Reference.type}
+must agree with relative and resolved fragment targets. The URI fields
+\code{Immunization.education.reference}, \code{DetectedIssue.reference}
+and \code{Expression.reference} remain in the resource without creating
+graph edges.
+
+HTTP(S) links and Bundle bases use a lexical authority check for ordinary
+ASCII hosts or bracketed IPv6 literals, with an optional port from 1 to
+65535. Credentials and backslashes are rejected. Bundle bases must also
+omit queries, fragments and history segments. Bundle identities reject
+whole \code{.} or \code{..} path segments because URL resolution would
+remove them. URLs are not fully validated.
 The graph is not a comprehensive FHIR validator. The dependency checks
 structural mappings; profile invariants and terminology need an external
 validator configured for the receiving environment.
