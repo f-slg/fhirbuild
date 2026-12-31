@@ -23,23 +23,30 @@ build_bundle_json <- function(graph, type = c("collection", "transaction"),
   type <- match.arg(type)
   resources <- graph$resources
   info <- inspect_graph(resources, graph$reference_policy)
-  lines <- resource_json(resources)
-  if (length(lines) != length(info$keys)) {
-    fail("Resource serialization count does not match graph identities.",
-         "fhirbuild_serialization_error")
-  }
   # R4 Bundles require unversioned fullUrls for entries with an identity.
   # A RESTful root also allows relative Type/id references to resolve locally.
-  if (length(lines) || !is.null(base_url)) {
-    if (!is_scalar_text(base_url) ||
-        !grepl("^https?://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$", base_url) ||
-        grepl("/_history(/|$)", base_url)) {
+  if (length(info$keys) || !is.null(base_url)) {
+    if (!is_scalar_text(base_url) || !is_http_url(base_url) ||
+        grepl("[?#]|/_history(/|$)", base_url)) {
       fail("A non-empty Bundle needs an explicit unversioned HTTP(S) base_url.",
+           "fhirbuild_serialization_error")
+    }
+    # A lexical FHIR id may consist entirely of dots, but URL resolution
+    # removes a whole "." or ".." segment (RFC 3986, section 5.2.4).
+    missing <- info$references$resolution == "missing"
+    if (grepl("/([.]|%2[eE]){1,2}(/|$)", base_url) ||
+        any(grepl("/[.]{1,2}$", c(info$keys, info$references$target[missing])))) {
+      fail("Bundle identities cannot contain dot path segments.",
            "fhirbuild_serialization_error")
     }
     root <- sub("/+$", "", base_url)
     full_urls <- vapply(paste0(root, "/", info$keys), json_quote, character(1))
   } else full_urls <- character()
+  lines <- resource_json(resources)
+  if (length(lines) != length(info$keys)) {
+    fail("Resource serialization count does not match graph identities.",
+         "fhirbuild_serialization_error")
+  }
   entries <- if (type == "collection") {
     paste0('{"fullUrl":', full_urls, ',"resource":', lines, '}')
   } else {
@@ -76,11 +83,14 @@ build_write <- function(graph, path,
     fail("Output exists; set overwrite = TRUE only to replace it.",
          "fhirbuild_serialization_error")
   }
-  inspect_graph(graph$resources, graph$reference_policy)
   # Build all content before opening an output file. Use a staging file on
   # the same filesystem, then copy with an explicit overwrite policy.
-  lines <- if (format == "ndjson") resource_json(graph$resources) else
+  lines <- if (format == "ndjson") {
+    inspect_graph(graph$resources, graph$reference_policy)
+    resource_json(graph$resources)
+  } else {
     build_bundle_json(graph, format, base_url = base_url)
+  }
   staged <- tempfile(pattern = ".fhirbuild-", tmpdir = dirname(path))
   on.exit(unlink(staged), add = TRUE)
   if (!file.create(staged)) {

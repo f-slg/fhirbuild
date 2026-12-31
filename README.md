@@ -85,8 +85,16 @@ The graph validates duplicate type/id identities and literal references
 across tables. Input order is retained. Use
 `reference_policy = "allow_external"` only when missing local or absolute
 HTTP(S) targets are intentional; no external target is contacted.
-Reference identifiers, contained/URN/versioned references, and clinical
-invariants are outside this initial graph resolver.
+
+The supported types follow the installed version of `fhirviews`. With a
+constructor that supports contained resources, `#id` resolves within a
+single host and `#` points from a contained resource back to that host.
+The manifest records these as `contained` and `container`, respectively.
+The [R4 reference rules](https://hl7.org/fhir/R4/references.html)
+distinguish those links from ordinary URIs. For example, the URL in
+[`Immunization.education.reference`](https://hl7.org/fhir/R4/immunization-definitions.html#Immunization.education.reference)
+stays in the Bundle and creates no graph edge. Identifier-only, URN and
+versioned relative references remain outside this resolver.
 
 For an explicitly reviewed offline transaction preview:
 
@@ -96,7 +104,9 @@ build_bundle_json(graph, "transaction", base_url = "https://example.invalid/fhir
 
 For each non-empty Bundle, supply an explicit RESTful identity root; the
 example uses a reserved non-resolving host. It produces unversioned fullUrls
-so relative references resolve within the Bundle; the base is never contacted.
+so relative references resolve within the Bundle. The base is never contacted.
+Use an HTTP(S) host without credentials, a query, a fragment or a history
+segment. An explicit port must be between 1 and 65535.
 
 This is a preview of a FHIR R4 Bundle with PUT requests using client-assigned
 logical ids, not a submission. PUT may replace existing resources on a live
