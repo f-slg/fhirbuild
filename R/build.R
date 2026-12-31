@@ -16,23 +16,10 @@ is_named_unique <- function(x) {
     all(nzchar(nm)) && !anyDuplicated(nm))
 }
 
-baseline_types <- c("Patient", "Observation", "Encounter", "Condition",
-                    "Immunization", "Specimen", "DiagnosticReport")
-
-# Newer versions of fhirviews say which types they can build.
-supported_types <- function() {
-  if (!"fhir_mapping_resources" %in% getNamespaceExports("fhirviews")) return(baseline_types)
-  # A table whose other columns say how much each type has been tested.
-  as.character(getExportedValue("fhirviews", "fhir_mapping_resources")()$resource)
-}
-
 #' Declare an explicit R4 mapping.
 build_mapping <- function(resource, fields = character(), constants = list(),
                           references = character()) {
-  if (!is_scalar_text(resource) || !resource %in% supported_types()) {
-    fail("Resource type is not supported by the installed fhirviews.",
-         "fhirbuild_mapping_error")
-  }
+  assert_resource(resource)
   if (!is.character(fields) || anyNA(fields) ||
       any(!nzchar(fields)) || !is_named_unique(fields)) {
     fail("fields must be uniquely named source-column strings.",
@@ -74,7 +61,8 @@ build_source <- function(data, mapping) {
 
 empty_references <- function() {
   data.frame(source = character(), path = character(), target = character(),
-             resolution = character(), stringsAsFactors = FALSE)
+             resolution = character(), context = character(),
+             resolved_key = character(), stringsAsFactors = FALSE)
 }
 
 # These R4 elements are URIs. In particular, a vaccine information sheet
@@ -145,8 +133,7 @@ valid_id <- function(id) {
   is_scalar_text(id) && grepl("^[A-Za-z0-9.-]{1,64}\\z", id, perl = TRUE)
 }
 
-resource_keys <- function(resources) {
-  types <- supported_types()
+resource_keys <- function(resources, types) {
   keys <- vapply(resources, function(r) {
     type <- r[["resourceType"]]
     id <- r[["id"]]
@@ -208,8 +195,57 @@ is_http_url <- function(url) {
     }, logical(1))
 }
 
+# A versioned relative reference names one exact version. Matching the logical
+# id is not enough: only an explicit meta.versionId identifies that version.
+history_pattern <- paste0("^[A-Z][A-Za-z0-9]*/[A-Za-z0-9.-]{1,64}",
+                          "/_history/[A-Za-z0-9.-]{1,64}\\z")
+
+resource_versions <- function(resources, keys) {
+  versions <- vapply(resources, function(r) {
+    version <- r[["meta"]][["versionId"]]
+    if (valid_id(version)) version else NA_character_
+  }, character(1))
+  paste0(keys, "/_history/", versions)[!is.na(versions)]
+}
+
+# Admit a versioned reference only where the engine's own field table says
+# that this path is a Reference to that type. Engines without the table
+# cannot confirm it, so the reference stays unsupported.
+history_allowed <- function(resource_type, path, target, types, cache) {
+  target_type <- sub("/.*$", "", target)
+  if (!resource_type %in% types || !target_type %in% types) return(FALSE)
+  parent <- gsub("\\[[0-9]+\\]", "[0]", sub("[.]reference$", "", path))
+  depth <- lengths(strsplit(parent, ".", fixed = TRUE)) - 1L
+  if (depth > 5L || !has_engine_api("fhir_mapping_fields")) return(FALSE)
+  cache_key <- paste(resource_type, depth)
+  if (is.null(cache[[cache_key]])) {
+    cache[[cache_key]] <- engine_api("fhir_mapping_fields")(resource_type,
+                                                            depth = depth)
+  }
+  fields <- cache[[cache_key]]
+  hit <- which(fields$field == parent & fields$type == "Reference")
+  if (length(hit) != 1L || is.na(fields$references[hit])) return(FALSE)
+  allowed <- trimws(strsplit(fields$references[hit], ",", fixed = TRUE)[[1L]])
+  any(c(target_type, "Resource") %in% allowed)
+}
+
+# Say which resource holds each link: the host or one of its contained ones.
+reference_owner <- function(resource, key, path) {
+  if (!startsWith(path, "contained[")) {
+    return(list(type = resource[["resourceType"]], context = key, path = path))
+  }
+  index <- as.integer(sub("^contained\\[([0-9]+)\\].*$", "\\1", path)) + 1L
+  child <- resource[["contained"]][[index]]
+  id <- child[["id"]]
+  list(type = child[["resourceType"]],
+       context = if (is.null(id)) NA_character_ else paste0(key, "#", id),
+       path = sub("^contained\\[[0-9]+\\][.]", "", path))
+}
+
 inspect_graph <- function(resources, policy) {
-  keys <- resource_keys(resources)
+  capabilities <- build_capabilities()
+  types <- capabilities$resource
+  keys <- resource_keys(resources, types)
   held <- unlist(lapply(seq_along(resources), function(i) {
     contained_keys(resources[[i]], keys[[i]])
   }), use.names = FALSE)
@@ -219,10 +255,17 @@ inspect_graph <- function(resources, policy) {
   targets <- unlist(by_resource, use.names = TRUE)
   refs <- empty_references()
   if (length(targets)) {
-    refs <- data.frame(source = rep(keys, lengths(by_resource)),
+    host <- rep(seq_along(keys), lengths(by_resource))
+    refs <- data.frame(source = keys[host],
                        path = names(targets), target = unname(targets),
-                       resolution = "unsupported", stringsAsFactors = FALSE,
+                       resolution = "unsupported", context = keys[host],
+                       resolved_key = NA_character_, stringsAsFactors = FALSE,
                        row.names = NULL)
+    inside <- which(startsWith(refs$path, "contained["))
+    refs$context[inside] <- vapply(inside, function(i) {
+      reference_owner(resources[[host[[i]]]], refs$source[[i]],
+                      refs$path[[i]])$context
+    }, character(1))
     internal <- refs$target %in% keys
     relative <- grepl("^[A-Z][A-Za-z0-9]*/[A-Za-z0-9.-]{1,64}\\z",
                       refs$target, perl = TRUE)
@@ -236,15 +279,33 @@ inspect_graph <- function(resources, policy) {
     refs$resolution[internal] <- "local"
     refs$resolution[contained] <- "contained"
     refs$resolution[container] <- "container"
+    history <- which(grepl(history_pattern, refs$target, perl = TRUE))
+    if (length(history)) {
+      cache <- new.env(parent = emptyenv())
+      history <- history[vapply(history, function(i) {
+        owner <- reference_owner(resources[[host[[i]]]], refs$source[[i]],
+                                 refs$path[[i]])
+        history_allowed(owner$type, owner$path, refs$target[[i]], types, cache)
+      }, logical(1))]
+      found <- refs$target[history] %in% resource_versions(resources, keys)
+      refs$resolution[history] <- ifelse(found, "history_local",
+                                         "history_missing")
+    }
+    direct <- refs$resolution %in% c("local", "history_local")
+    refs$resolved_key[direct] <- refs$target[direct]
+    refs$resolved_key[contained] <- paste0(refs$source, refs$target)[contained]
+    refs$resolved_key[container] <- refs$source[container]
     bad <- refs$resolution == "unsupported" |
-      (policy == "closed" & refs$resolution %in% c("missing", "external"))
+      (policy == "closed" &
+         refs$resolution %in% c("missing", "external", "history_missing"))
     if (any(bad)) {
       fail(paste0("Graph has ", sum(bad),
                   " unresolved or unsupported literal reference(s)."),
            "fhirbuild_reference_error", references = refs[bad, , drop = FALSE])
     }
   }
-  list(keys = keys, references = refs)
+  list(keys = keys, references = refs,
+       levels = capabilities$level[match(sub("/.*$", "", keys), types)])
 }
 
 #' Build a write-free, linked set of resources.
@@ -266,7 +327,7 @@ build_graph <- function(sources, reference_policy = c("closed", "allow_external"
   info <- inspect_graph(resources, reference_policy)
   manifest <- data.frame(key = info$keys,
                          source = as.character(rep(names(sources), lengths(chunks))),
-                         stringsAsFactors = FALSE)
+                         level = info$levels, stringsAsFactors = FALSE)
   structure(list(resources = resources, manifest = manifest,
                  references = info$references,
                  reference_policy = reference_policy),

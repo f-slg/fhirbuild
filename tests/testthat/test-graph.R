@@ -96,13 +96,13 @@ test_that("writers preserve decimals and refuse unapproved replacement", {
 })
 
 test_that("the types come from fhirviews when it lists them", {
-  expect_true(all(c("Patient", "Observation") %in% fhirbuild:::supported_types()))
+  expect_true(all(c("Patient", "Observation") %in% build_capabilities()$resource))
   expect_error(build_mapping("Nada", c(id = "id")), class = "fhirbuild_mapping_error")
   expect_error(build_mapping(NA_character_, c(id = "id")), class = "fhirbuild_mapping_error")
 })
 
 test_that("every supported type is a resource type", {
-  types <- fhirbuild:::supported_types()
+  types <- build_capabilities()$resource
   expect_true(all(grepl("^[A-Z][A-Za-z]+$", types)))
   expect_false(anyDuplicated(types) > 0L)
 })

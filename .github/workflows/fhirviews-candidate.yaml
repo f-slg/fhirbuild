@@ -1,0 +1,75 @@
+name: fhirviews-candidate
+on:
+  pull_request:
+    branches: [main]
+    paths: ['R/**', 'man/**', 'tests/**', 'DESCRIPTION', 'NAMESPACE', '.github/workflows/fhirviews-candidate.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fhirviews-0-7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FHIRBUILD_EXPECT_CANDIDATE: 'true'
+      FHIRBUILD_CANDIDATE_SHA: '672ada20e29a878cd34ea05a5efcc4d6674c1f09'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - name: Checkout exact optional fhircore candidate for dependency resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/fhircore-candidate"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git ef5c053cd85974979f4eda112e11ed5d9e0f337e
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "ef5c053cd85974979f4eda112e11ed5d9e0f337e"
+      - name: Record the core source path without shell path conversion
+        shell: Rscript {0}
+        run: |
+          cat(paste0("FHIRBUILD_CORE_SOURCE=",normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"fhircore-candidate"),winslash="/"),"\n"),file=Sys.getenv("GITHUB_ENV"),append=TRUE)
+      - name: Install declared public dependencies and pinned local core
+        shell: Rscript {0}
+        run: |
+          needed <- c("rcmdcheck","testthat","digest","xml2","jsonlite","fhirviews")
+          install.packages(needed)
+          stopifnot(all(vapply(needed,requireNamespace,logical(1),quietly=TRUE)))
+          install.packages(Sys.getenv("FHIRBUILD_CORE_SOURCE"),repos=NULL,type="source")
+          stopifnot(requireNamespace("fhircore",quietly=TRUE))
+      - name: Verify installed exact local core source
+        shell: Rscript {0}
+        run: |
+          stopifnot(as.character(utils::packageVersion("fhircore"))=="0.1.0",
+                    nzchar(Sys.getenv("FHIRBUILD_CORE_SOURCE")))
+      - name: Checkout exact public commit and install
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/fhirviews-candidate"
+          git init -q "$upstream"
+          git -C "$upstream" fetch --depth=1 https://github.com/f-slg/fhirviews.git "$FHIRBUILD_CANDIDATE_SHA"
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          actual="$(git -C "$upstream" rev-parse HEAD)"
+          test "$actual" = "$FHIRBUILD_CANDIDATE_SHA"
+          R CMD INSTALL "$upstream"
+          echo "FHIRBUILD_INSTALLED_CANDIDATE_SHA=$actual" >> "$GITHUB_ENV"
+      - name: Verify candidate capabilities
+        shell: Rscript {0}
+        run: |
+          stopifnot(identical(Sys.getenv("FHIRBUILD_INSTALLED_CANDIDATE_SHA"),
+                              Sys.getenv("FHIRBUILD_CANDIDATE_SHA")),
+            as.character(utils::packageVersion("fhirviews")) == "0.6.0.9000")
+          report <- fhirviews::fhir_mapping_resources()
+          stopifnot(nrow(report) == 143L,
+            sum(report$level == "verified") == 19L,
+            sum(report$level == "general") == 124L)
+      - name: Check package against candidate
+        shell: Rscript {0}
+        run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")

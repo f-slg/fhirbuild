@@ -4,11 +4,11 @@
 
 > **Read this first.** This page keeps, in full, the technical text that was in
 > the README until December 31, 2026. It describes the separate **0.2.0
-> proposal** (commit `5daf912`) and other experimental branches. The functions
-> `build_capabilities()`, `build_core_model()`, `build_core_catalog()`,
-> `build_core_elements()`, `build_structural()`, `build_parameters()`,
-> `build_outcome_report()` and `build_hl7v2_r5_adt()` **do not exist** in the
-> 0.1.0.9000 version of this branch. CI runs and artifacts were recorded on the
+> proposal** (commit `5daf912`) and other experimental branches. It does not
+> include the later fixes of the current 0.2.0, listed in [NEWS](../NEWS.md).
+> Functions that are not in the [README](../README.md#function-reference), such as
+> `build_outcome_report()` and `build_hl7v2_r5_adt()`, exist only in experimental
+> branches. CI runs and artifacts were recorded on the
 > dates shown; they were not run again when the text was moved here.
 
 ## Release-preparation source (separate from main)

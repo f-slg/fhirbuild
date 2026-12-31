@@ -28,11 +28,37 @@ jobs:
         with:
           r-version: ${{ matrix.r }}
           use-public-rspm: true
-      - uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          extra-packages: any::rcmdcheck
-          needs: check
-          cache-version: 1
+      - name: Checkout exact optional fhircore candidate for dependency resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/fhircore-candidate"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git ef5c053cd85974979f4eda112e11ed5d9e0f337e
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "ef5c053cd85974979f4eda112e11ed5d9e0f337e"
+      - name: Record the core source path without shell path conversion
+        shell: Rscript {0}
+        run: |
+          cat(paste0("FHIRBUILD_CORE_SOURCE=",normalizePath(file.path(Sys.getenv("RUNNER_TEMP"),"fhircore-candidate"),winslash="/"),"\n"),file=Sys.getenv("GITHUB_ENV"),append=TRUE)
+      - name: Install system libraries to compile sources with R 4.1
+        if: matrix.os == 'ubuntu-latest' && matrix.r == '4.1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libnode-dev
+      - name: Install declared public dependencies and pinned local core
+        shell: Rscript {0}
+        run: |
+          needed <- c("rcmdcheck","testthat","digest","xml2","jsonlite","fhirviews")
+          install.packages(needed)
+          stopifnot(all(vapply(needed,requireNamespace,logical(1),quietly=TRUE)))
+          install.packages(Sys.getenv("FHIRBUILD_CORE_SOURCE"),repos=NULL,type="source")
+          stopifnot(requireNamespace("fhircore",quietly=TRUE))
+      - name: Verify installed exact local core source
+        shell: Rscript {0}
+        run: |
+          stopifnot(as.character(utils::packageVersion("fhircore"))=="0.1.0",
+                    nzchar(Sys.getenv("FHIRBUILD_CORE_SOURCE")))
       - name: Check package from source
         shell: Rscript {0}
         run: rcmdcheck::rcmdcheck(args = "--no-manual", error_on = "warning")
