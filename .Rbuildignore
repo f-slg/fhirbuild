@@ -9,3 +9,7 @@
 ^data-raw$
 ^\.git$
 ^docs$
+^rust$
+^cran-comments\.md$
+^CRAN-PREFLIGHT\.md$
+^tools$

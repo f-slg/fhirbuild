@@ -4,11 +4,11 @@
 
 > **Lee esto primero.** Esta página conserva íntegro el texto técnico que estuvo
 > en el README hasta el 31 de diciembre de 2026. Describe la **propuesta 0.2.0**
-> (commit `5daf912`), que está separada, y otras ramas experimentales. Las funciones
-> `build_capabilities()`, `build_core_model()`, `build_core_catalog()`,
-> `build_core_elements()`, `build_structural()`, `build_parameters()`,
-> `build_outcome_report()` y `build_hl7v2_r5_adt()` **no existen** en la versión
-> 0.1.0.9000 de esta rama. Las ejecuciones de CI y los artefactos se registraron
+> (commit `5daf912`), que está separada, y otras ramas experimentales. No incluye
+> los arreglos posteriores de la 0.2.0 actual, que están en [NEWS](../NEWS.md). Las
+> funciones que no figuran en el [README](../README.es.md#referencia-de-funciones),
+> como `build_outcome_report()` y `build_hl7v2_r5_adt()`, solo existen en ramas
+> experimentales. Las ejecuciones de CI y los artefactos se registraron
 > en las fechas indicadas; no se repitieron al mover el texto.
 
 ## Preparación de versión: código separado de main

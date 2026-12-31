@@ -1,0 +1,124 @@
+name: consolidated-r4-release-preflight
+on:
+  push:
+    branches: ['release-preflight/0.2.0-r4-complete']
+    paths: ['R/**','man/**','tests/**','DESCRIPTION','NAMESPACE','inst/**','.Rbuildignore','.github/workflows/cran-release-preflight.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cran-release-preflight-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - r: release
+            engine: stable
+          - r: devel
+            engine: stable
+          - r: release
+            engine: candidate
+    env:
+      _R_CHECK_CRAN_INCOMING_REMOTE_: 'false'
+      _R_CHECK_FORCE_SUGGESTS_: 'true'
+      CORE_SHA: a93e04227ff6086804ff158f37e9ba713858b098
+      VIEWS_CANDIDATE_SHA: 672ada20e29a878cd34ea05a5efcc4d6674c1f09
+      VIEWS_QA_SHA: 852da6109691a8675ff011e00dcfef13ccafbfea
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-pandoc@v2
+      - name: Install devel source compilation prerequisites
+        if: matrix.r == 'devel'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev libxml2-dev libnode-dev libuv1-dev
+      - name: Stage exact proposed core 0.1.0 source tarball and published baseline
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/core-source"
+          git init -q "$core"
+          git -C "$core" fetch --depth=1 https://github.com/f-slg/fhircore.git "$CORE_SHA"
+          git -C "$core" checkout --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "$CORE_SHA"
+          Rscript -e 'install.packages(c("digest","jsonlite","xml2","testthat","fhirviews")); stopifnot(as.character(packageVersion("fhirviews"))=="0.5.1")'
+          (cd "$RUNNER_TEMP" && R CMD build "$core" && R CMD INSTALL fhircore_0.1.0.tar.gz)
+          Rscript -e 'stopifnot(as.character(packageVersion("fhircore"))=="0.1.0", is.null(packageDescription("fhircore")$RemoteSha))'
+          echo "CORE_SOURCE=$core" >> "$GITHUB_ENV"
+      - name: Stage exact experimental fhirviews row engine and QA input source
+        if: matrix.engine == 'candidate'
+        run: |
+          set -euo pipefail
+          fetch_exact() {
+            git init -q "$1"
+            git -C "$1" fetch --depth=1 https://github.com/f-slg/fhirviews.git "$2"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+          }
+          views="$RUNNER_TEMP/views"
+          qa="$RUNNER_TEMP/views-qa"
+          fetch_exact "$views" "$VIEWS_CANDIDATE_SHA"
+          fetch_exact "$qa" "$VIEWS_QA_SHA"
+          R CMD INSTALL "$views"
+          Rscript -e 'stopifnot(nrow(fhirviews::fhir_mapping_resources())==143L)'
+          echo "FHIRVIEWS_QA_SOURCE=$qa" >> "$GITHUB_ENV"
+      - name: Build and inspect exact CRAN-proposed tarball (no submission)
+        run: |
+          set -euo pipefail
+          R --version
+          R CMD build .
+          ls -l fhirbuild_0.2.0.tar.gz
+          sha256sum fhirbuild_0.2.0.tar.gz
+          tar -tzf fhirbuild_0.2.0.tar.gz
+          if tar -tzf fhirbuild_0.2.0.tar.gz | grep -E '^fhirbuild/(rust/|docs/|\.github/|CRAN-PREFLIGHT\.md|cran-comments\.md)'; then
+            echo 'Prohibited lab/docs/preflight content in package tarball'; exit 1
+          fi
+      - name: Verify official pinned R4/R5 local packages for release adapter test
+        if: matrix.r == 'release'
+        run: |
+          python3 - <<'PY'
+          import csv,hashlib,os,pathlib,subprocess,sys
+          core=pathlib.Path(os.environ["CORE_SOURCE"])
+          sys.path.insert(0,str(core/"tools"))
+          from model_inventory import PACKAGES,extract_selected
+          with (core/"inst/extdata/model-observed-packages.csv").open(newline="") as f:
+              rows={r["version"]:r for r in csv.DictReader(f)}
+          for version,label in [("4.0.1","R4"),("5.0.0","R5")]:
+              root=pathlib.Path(os.environ["RUNNER_TEMP"])/label
+              root.mkdir()
+              archive=root/"source.tgz"
+              output=root/"package"
+              output.mkdir()
+              package=PACKAGES[version]
+              subprocess.run(["curl","-fsSL","--retry","3","--max-time","180","--max-filesize",str(100*1024**2),"--proto","=https","--proto-redir","=https","-H","FHIR-Package-Download: tarball",f"https://packages2.fhir.org/packages/{package}/{version}","-o",str(archive)],check=True)
+              with archive.open("rb") as f:
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==rows[version]["archive_sha256"],"archive hash mismatch"
+              extract_selected(archive,output)
+              archive.unlink()
+              with open(os.environ["GITHUB_ENV"],"a") as env:
+                  env.write(f"FHIRBUILD_RELEASE_{label}_DIRECTORY={output}\n")
+          PY
+      - name: Execute stable release API regression on built packages
+        if: matrix.r == 'release'
+        run: |
+          R CMD INSTALL fhirbuild_0.2.0.tar.gz
+          Rscript -e 'library(fhirbuild); testthat::test_file("tests/testthat/test-core-release.R", stop_on_failure=TRUE); testthat::test_file("tests/testthat/test-parameters.R", stop_on_failure=TRUE)'
+      - name: Replay all mapped full domain fixtures and history regressions with candidate engine
+        if: matrix.engine == 'candidate'
+        run: |
+          Rscript -e 'library(fhirbuild); testthat::test_file("tests/testthat/test-history-reference.R", stop_on_failure=TRUE); testthat::test_file("tests/testthat/test-graph.R", stop_on_failure=TRUE)'
+          Rscript tools/qa-r4-domain-graph.R
+      - name: Offline stable dependency CRAN checks
+        if: matrix.engine == 'stable'
+        run: R CMD check --as-cran --no-manual fhirbuild_0.2.0.tar.gz
+      - name: Offline candidate dependency package checks (not CRAN availability)
+        if: matrix.engine == 'candidate'
+        run: R CMD check --no-manual fhirbuild_0.2.0.tar.gz

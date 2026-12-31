@@ -7,11 +7,9 @@
 [![R-CMD-check](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
-> **Status: development version 0.1.0.9000. Not on CRAN.** Use it only with
-> fictitious data. It is not certified for clinical use, does not validate
-> profiles and **never sends anything to a server**. A separate 0.2.0 proposal has
-> more functions: it is described in the [technical evidence](docs/EVIDENCE.md)
-> and it is **not** what you install by following this README.
+> **Status: 0.2.0 in preparation. Not on CRAN.** Use it only with fictitious data.
+> It is not certified for clinical use, does not validate profiles and **never sends
+> anything to a server**.
 
 ## Contents
 
@@ -88,6 +86,7 @@ package uses.
 |---|---|
 | R | 4.1.0 or later |
 | R packages | `fhirviews` (0.5.1 or later) and `jsonlite` |
+| Optional packages | `fhircore`, `digest` and `xml2`, only for some [experimental functions](#functions-added-in-020) |
 | Network | Only to install. The functions of `fhirbuild` do not connect to the internet. |
 
 `fhirbuild` is written only in R and is not compiled. `fhirviews` does need
@@ -108,7 +107,7 @@ remotes::install_github("f-slg/fhirbuild", upgrade = "never")
 ```
 
 `fhirviews` is on CRAN. `fhirbuild` is installed from GitHub. Several commits share
-the number 0.1.0.9000: if you want to repeat your work later, add
+the number 0.2.0 until it is published: if you want to repeat your work later, add
 `ref = "<sha-of-the-commit>"`.
 
 ### Check the installation
@@ -120,11 +119,12 @@ packageVersion("fhirviews") >= "0.5.1"
 ```
 
 ```text
-[1] ‘0.1.0.9000’
+[1] ‘0.2.0’
 [1] TRUE
 ```
 
-For help, type `?build_graph`: the seven functions share a single page.
+For help, type `?build_graph`: the main functions share a single page. The
+experimental ones have their own.
 
 ## First steps
 
@@ -165,13 +165,15 @@ build_manifest(graph)
 ```text
 <fhirbuild_graph> 2 resource(s); 1 literal reference(s); policy: closed
 $resources
-                  key  source
-1     Patient/demo-p1  people
-2 Observation/demo-o1 weights
+                  key  source  level
+1     Patient/demo-p1  people legacy
+2 Observation/demo-o1 weights legacy
 
 $references
                source              path          target resolution
 1 Observation/demo-o1 subject.reference Patient/demo-p1      local
+              context    resolved_key
+1 Observation/demo-o1 Patient/demo-p1
 ```
 
 What you see: there are two records and one link, and that link is `local`, that
@@ -368,6 +370,8 @@ failure$references
 ```text
                source              path          target resolution
 7 Observation/demo-o3 subject.reference Patient/demo-p9    missing
+              context resolved_key
+7 Observation/demo-o3         <NA>
 ```
 
 The weight `demo-o3` points to a person who is missing.
@@ -392,17 +396,17 @@ graph
 ```r
 manifest <- build_manifest(graph)
 manifest$resources
-manifest$references
+manifest$references[, c("source", "path", "target", "resolution")]
 ```
 
 ```text
-                  key  source
-1     Patient/demo-p1  people
-2     Patient/demo-p2  people
-3   Encounter/demo-e1  visits
-4   Encounter/demo-e2  visits
-5 Observation/demo-o1 weights
-6 Observation/demo-o2 weights
+                  key  source  level
+1     Patient/demo-p1  people legacy
+2     Patient/demo-p2  people legacy
+3   Encounter/demo-e1  visits legacy
+4   Encounter/demo-e2  visits legacy
+5 Observation/demo-o1 weights legacy
+6 Observation/demo-o2 weights legacy
                source                path            target resolution
 1   Encounter/demo-e1   subject.reference   Patient/demo-p1      local
 2   Encounter/demo-e2   subject.reference   Patient/demo-p2      local
@@ -585,7 +589,8 @@ These are the FHIR R4 minimums. A national profile usually asks for more.
 
 ## Function reference
 
-The package exports seven functions.
+The package exports 24 functions. The seven main ones are in this table. The other
+17 are in [Functions added in 0.2.0](#functions-added-in-020).
 
 | Function | What it is for | What it returns |
 |---|---|---|
@@ -665,7 +670,12 @@ What it checks:
 | `#` from a contained record to the one that contains it | `container` | passes | passes |
 | `Type/id` that is not in the graph | `missing` | error | passes and is noted |
 | `http://` or `https://` address | `external` | error | passes and is noted |
-| `urn:uuid:`, `urn:oid:`, `Type/id/_history/1` or another form | does not appear | error | error |
+| `Type/id/_history/2`, and the record has that `meta.versionId` | `history_local` | passes | passes |
+| `Type/id/_history/2`, and that version is not in the graph | `history_missing` | error | passes and is noted |
+| `urn:uuid:`, `urn:oid:` or another form | does not appear | error | error |
+
+Links to a version need `fhirviews` 0.6.0.9000 or later. With an earlier version
+they give an error.
 
 Use `"allow_external"` only if you know that those records are already somewhere
 else:
@@ -705,9 +715,11 @@ Contained records need a version of `fhirviews` that builds them (0.6.0.9000 doe
 
 It returns a list with two `data.frame` objects:
 
-- `resources`: `key` (key of the record) and `source` (name of your source);
-- `references`: `source` (record of origin), `path` (field), `target` and
-  `resolution`.
+- `resources`: `key` (key of the record), `source` (name of your source) and `level`
+  (how much `fhirviews` has tested that type);
+- `references`: `source` (record of origin), `path` (field), `target`, `resolution`,
+  `context` (the record that holds the link, which may be a contained one) and
+  `resolved_key` (the record it leads to, or `NA`).
 
 ```r
 table(build_manifest(graph)$resources$source)
@@ -783,6 +795,108 @@ basename(other)
 ```text
 [1] "copy.ndjson"
 ```
+
+### Functions added in 0.2.0
+
+The 17 new functions are in three groups. The first one helps you write mappings.
+The other two are **experimental and only accept fictitious data**: most require an
+id that starts with `DEMO-`.
+
+#### Help for writing mappings
+
+| Function | What it gives you |
+|---|---|
+| `build_capabilities()` | The types you can build and how much they have been tested |
+| `build_fields(resource, depth, required)` | The fields of a type |
+| `build_codes(resource, field)` | The codes a field accepts |
+| `build_check(data, mapping)` | The rows with errors, all at once |
+
+The last three need `fhirviews` 0.6.0.9000 or later. With an earlier version they
+stop with an error. `build_capabilities()` works with all of them:
+
+```r
+table(build_capabilities()$level)
+```
+
+```text
+
+legacy
+     7
+```
+
+`legacy` is what `fhirviews` 0.5.1 and 0.6.0 give. Later versions say `verified` or
+`general`. It is the level of testing of the constructor, not of your data.
+
+#### Official models (experimental)
+
+They need an official HL7 package that you download yourself. The package never
+downloads it, and stops if the files are not the exact official ones.
+
+| Function | What it does |
+|---|---|
+| `build_core_model(directory, version)` | Opens an unpacked official package. Needs `fhircore` 0.1.0 |
+| `build_core_observed(version)` | Lists the types of an edition. Needs `fhircore` 0.1.0 |
+| `build_core_catalog(model)` | Lists the types of the open model |
+| `build_core_elements(model, resource)` | Gives the fields of a type |
+| `build_structural(model, resource)` | Checks the structure of a small fictitious record |
+| `build_parameters(model, parameters)` | Prepares a fictitious R4 `Parameters` |
+| `build_model_schema(version, model_archive)` | Reads the fields from the `.tgz` file, R4 or R5 |
+| `build_schema_fields(schema, resource)` | Gives the fields of a type from that reading |
+| `build_versioned(resource, fields, version, model_archive)` | Builds a small fictitious `Patient` or `Observation`, R4 or R5 |
+
+`build_core_model()` accepts editions from DSTU2 to R6:
+
+```r
+folder <- path.expand("~/.fhir/packages/hl7.fhir.r4.core#4.0.1/package")
+model <- build_core_model(folder, "4.0.1")
+fields <- build_core_elements(model, "Observation")$elements
+fields[fields$path %in% c("Observation.status", "Observation.value[x]"),
+       c("path", "min", "max")]
+```
+
+```text
+                   path min max
+13   Observation.status   1   1
+22 Observation.value[x]   0   1
+```
+
+```r
+trial <- build_structural(model, list(
+  resourceType = "Observation", id = "DEMO-1", status = "final",
+  code = list(text = "Demo"), valueInteger = 61L
+))
+trial$accepted
+trial$diagnostics[, c("path", "check", "status")]
+```
+
+```text
+[1] TRUE
+                path                check        status
+1 Observation.status   explicit_code_gate       checked
+2   Observation.code datatype_constraints not_evaluated
+3        Observation  FHIRPath_invariants not_evaluated
+4        Observation          terminology not_evaluated
+5        Observation             profiles not_evaluated
+```
+
+The `not_evaluated` rows say what was **not** checked. `accepted` does not mean that
+the record is valid FHIR.
+
+#### Other formats (experimental)
+
+They accept only a very small, fictitious subset of each format. They are not
+general converters.
+
+| Function | What it does |
+|---|---|
+| `build_hl7v2(message, runner)` | Turns a fictitious HL7 v2.5.1 admission into R4. Needs a Rust program that you compile from `rust/er7`; not on Windows |
+| `build_v3_patient_add(document)` | Turns a fictitious HL7 v3 patient registration into a `Patient` |
+| `build_cda_archive(document)` | Stores a fictitious CDA document whole, without interpreting it |
+| `inspect_dstu1_patient(payload, profile, synthetic_id)` | Reviews a few fields of a DSTU1 patient |
+
+The v3 and CDA functions need `xml2` and `digest`; the others, `digest`. Each one
+returns what it did not translate. Their help pages, such as `?build_hl7v2`, give
+the exact limits.
 
 ## How it fits with the other packages
 
@@ -863,7 +977,7 @@ Errors from `fhirbuild` itself:
 | `Output exists; set overwrite = TRUE only to replace it.` | The file already exists | Use another name or `overwrite = TRUE` |
 | `Output must be a file in an existing directory.` | The folder does not exist or the path is a folder | Create it with `dir.create()` |
 | `graph must be created by build_graph().` | You passed something else as the graph | Use the result of `build_graph()` |
-| `could not find function "build_capabilities"` | That function belongs to the 0.2.0 proposal | See the [technical evidence](docs/EVIDENCE.md) |
+| `Installed fhirviews lacks fhir_mapping_fields()` | Your `fhirviews` does not have that help | Use 0.6.0.9000 or later |
 
 Others come from `fhirviews`. Many give the row and the field ("Target"). Version
 0.5.1, the one on CRAN, always gives them in Spanish; later versions give them in
@@ -945,10 +1059,10 @@ by one. Try it with part of your data first.
 - **`fhirbuild` error messages avoid ids**, but the error objects do carry them
   (`error$keys`, `error$references`). Do not publish them.
 - **A `transaction` preview can replace records** if someone sends it.
-- **R4 only.** There is no R4B, R5 or R6 in this version.
-- **It does not resolve** `urn:` references, references to versions (`_history`) or
-  those that only have `identifier`. The first two give an error; the last one does
-  not appear in the manifest.
+- **Tables are converted to R4 only.** The functions for other editions and formats
+  are experimental and only accept fictitious data.
+- **It does not resolve** `urn:` references or those that only have `identifier`. The
+  first give an error; the second do not appear in the manifest.
 - **It does not detect empty references**: the link is simply left out.
 - **The check of addresses is partial.** It looks at the form of the server and the
   port, not at whether the address exists.
@@ -961,14 +1075,12 @@ security problem, read [SECURITY.md](SECURITY.md).
 
 | Version | Where it is | Situation |
 |---|---|---|
-| **0.1.0.9000** | The code that comes with this README | Development. Seven functions, R4 only |
-| 0.2.0 (proposal) | Commit [`5daf912`](https://github.com/f-slg/fhirbuild/tree/5daf912fe55df48e7f20b7c8cda103540d83495c) | Prepared and tested separately. Not published |
+| **0.2.0** | The code that comes with this README | In preparation. 24 functions |
+| 0.1.0.9000 | Earlier commits | Development. Seven functions |
 
-No version has been submitted to CRAN. The proposal and other experimental branches
-deal with local official models, `Parameters`, R5, HL7 v2, CDA and profiles. Their
-instructions, figures, CI runs, fingerprints and limits are complete in
-[docs/EVIDENCE.md](docs/EVIDENCE.md). Those tests were run on specific commits and
-prove nothing about other versions.
+No version has been submitted to CRAN. The 0.2.0 joins the proposal [`5daf912`](https://github.com/f-slg/fhirbuild/tree/5daf912fe55df48e7f20b7c8cda103540d83495c)
+with later fixes. The figures and CI runs in [docs/EVIDENCE.md](docs/EVIDENCE.md)
+belong to that proposal, without the fixes, and prove nothing about other commits.
 
 The changes in this version are in [NEWS.md](NEWS.md) and the plans in
 [ROADMAP.md](ROADMAP.md).
@@ -979,10 +1091,11 @@ With the repository cloned, from the folder that contains it:
 
 ```sh
 R CMD build fhirbuild
-R CMD check --no-manual fhirbuild_0.1.0.9000.tar.gz
+R CMD check --no-manual fhirbuild_0.2.0.tar.gz
 ```
 
-You need `fhirviews`, `jsonlite` and `testthat` (3.0.0 or later). The repository's
+You need `fhirviews`, `jsonlite` and `testthat` (3.0.0 or later). The tests with
+official models and with Rust are skipped if you do not supply those files. The repository's
 GitHub Actions workflow is configured to run the same check on Linux (current R and
 4.1), Windows and macOS.
 
@@ -993,6 +1106,9 @@ decimals and overwrite protection.
 |---|---|
 | `R/build.R` | Mappings, sources, graph and link checks |
 | `R/bundle.R` | Bundle and file writing |
+| `R/capabilities.R` | Help for writing mappings |
+| Other files in `R/` | Experimental functions |
+| `rust/er7/` | HL7 v2 reader in Rust. Not included in the package |
 | `tests/testthat/` | Tests with made-up data |
 | `inst/examples/synthetic.R` | A short example that is installed with the package |
 | `docs/` | Technical evidence |
@@ -1002,11 +1118,11 @@ fictitious example and what you expected. Add tests to every change.
 
 ## How to cite
 
-Give the exact commit, because the number 0.1.0.9000 does not identify a single
+Give the exact commit, because the number 0.2.0 does not yet identify a single
 version:
 
 > Salas Guerrero, R. F. *fhirbuild: Build and Verify Linked FHIR Resources from
-> Tabular Data*. R package, version 0.1.0.9000, commit "sha".
+> Tabular Data*. R package, version 0.2.0, commit "sha".
 > <https://github.com/f-slg/fhirbuild>
 
 ## License and trademarks

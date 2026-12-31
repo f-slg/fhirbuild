@@ -33,9 +33,10 @@ build_bundle_json <- function(graph, type = c("collection", "transaction"),
     }
     # A lexical FHIR id may consist entirely of dots, but URL resolution
     # removes a whole "." or ".." segment (RFC 3986, section 5.2.4).
-    missing <- info$references$resolution == "missing"
+    kept <- info$references$resolution %in%
+      c("missing", "history_local", "history_missing")
     if (grepl("/([.]|%2[eE]){1,2}(/|$)", base_url) ||
-        any(grepl("/[.]{1,2}$", c(info$keys, info$references$target[missing])))) {
+        any(grepl("/[.]{1,2}(/|$)", c(info$keys, info$references$target[kept])))) {
       fail("Bundle identities cannot contain dot path segments.",
            "fhirbuild_serialization_error")
     }

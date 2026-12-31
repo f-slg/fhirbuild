@@ -6,7 +6,11 @@ a reproducible test report.
 
 ## 0.1 — local graph baseline
 
-- [x] Public fhirviews constructor contract; no dependency on an unmerged branch.
+- [x] Public fhirviews constructor contract; no mandatory dependency on an unmerged branch.
+- [x] Runtime constructor capability discovery, seven-type published fallback and 143-type
+  draft upstream compatibility with scoped contained references.
+- [ ] Run the pinned 0.7 candidate CI lane, required metadata and representative graph tests;
+  close upstream CRAN and profile-validation gates before calling it production-ready.
 - [x] Explicit column, constant and reference mapping.
 - [x] Cross-table type/id uniqueness, literal-reference manifest and closed graph policy.
 - [x] Local NDJSON and deterministic collection/PUT transaction previews.
@@ -50,9 +54,16 @@ a reproducible test report.
 Compare construction-focused workflows (including template/mapping-based tools such
 as Microsoft FHIR Converter) with clearly specified scope, not generic claims
 about analytic engines. Include round trips against independent validators,
-reference semantics, reproducibility and deployment burden. Extend resource
-coverage only after fhirviews publishes corresponding verified support; do not
-claim 143 resource profiles from the unmerged development branch.
+reference semantics, reproducibility and deployment burden. Exercise candidate coverage on the dedicated compatibility branch while keeping
+stable CRAN dependency support. Do not claim clinical profile verification of the
+143 constructor types from the draft upstream branch.
+
+## HL7 v2 native ingestion and R6 exploration
+
+The architecture decision [ADR-001](docs/ADR-001-hl7v2-r4-r6.md) specifies
+version-pinned v2 conversion, bounded parser and Rust/R parity milestones,
+ADTs and ORUs, separate R4 and R6-snapshot maps, validation and explicit loss
+reports. This work is tracked separately from the 143-type compatibility gate.
 
 Standards: [HL7 FHIR R4](https://hl7.org/fhir/R4/), [Bundle](https://hl7.org/fhir/R4/bundle.html),
 [References](https://hl7.org/fhir/R4/references.html), [FHIR validation](https://hl7.org/fhir/R4/validation.html).
