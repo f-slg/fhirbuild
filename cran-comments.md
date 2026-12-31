@@ -20,7 +20,16 @@ belong to that proposal and do not cover this source.
 - Local Linux, R release, `R CMD check --as-cran` with fhirviews 0.6.0 and with
   its development version: 1 NOTE (New submission; suggested package fhircore
   not on CRAN).
-- Pending for this source: Windows, macOS, R-devel and R 4.1.
+- Local Linux, R-devel (2026-12-29 r91195), `R CMD check --as-cran --no-manual`
+  without network access, with fhirviews 0.6.0: Status OK. The CRAN incoming checks were disabled.
+- GitHub Actions run 53015682575, R release on Ubuntu, Windows and macOS, and
+  R 4.1 on Ubuntu: OK.
+- Tests that need the official HL7 models are skipped in these checks. They
+  passed locally with R release.
+- Not covered: R-devel on Windows and macOS.
+
+R-devel changes daily: repeat the checks on the final source package just before
+submission.
 
 ## Outstanding gates
 
