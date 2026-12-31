@@ -1,242 +1,1017 @@
 # fhirbuild <img src="man/figures/logo.png" align="right" height="120" alt="Logotipo hexagonal de fhirbuild" />
 
-**Construcción de recursos HL7® FHIR® R4 vinculados, a partir de mapeos
-tabulares explícitos; comprobación del grafo y preparación de artefactos
-locales de interoperabilidad.**
+**Convierte varias tablas de R en recursos HL7® FHIR® R4 enlazados entre sí, comprueba que los enlaces cuadran y guarda el resultado en un archivo local.**
 
-[English](README.md) · [Hoja de ruta](ROADMAP.md)
+[English](README.md) · [Seguridad](SECURITY.md) · [Novedades](NEWS.md) · [Hoja de ruta](ROADMAP.md) · [Evidencia técnica](docs/EVIDENCIA.md)
 
-> Base en desarrollo (0.1.0.9000). Todavía no publicado en CRAN ni
-> certificado para uso clínico. No ejecuta ninguna transacción remota.
+[![R-CMD-check](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/f-slg/fhirbuild/actions/workflows/R-CMD-check.yaml)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE.md)
 
-## Ecosistema
+> **Estado: versión de desarrollo 0.1.0.9000. No está en CRAN.** Úsala solo con
+> datos ficticios. No está certificada para uso clínico, no valida perfiles y
+> **nunca envía nada a un servidor**. Existe aparte una propuesta 0.2.0 con más
+> funciones: está descrita en la [evidencia técnica](docs/EVIDENCIA.md) y **no**
+> es lo que instalas al seguir este README.
 
-- **fhirviews**: cliente FHIR, extracción y análisis mediante SQL on FHIR,
-  y motor de construcción publicado.
-- **fhirbuild**: mapeos entre tablas, recursos vinculados, verificación de
-  identidades y referencias y preparación local de Bundles.
-- **fhiretl**: orquestación de flujos de datos, lotes y trazabilidad operativa.
+## Índice
 
-No se duplica el motor de fhirviews. Las definiciones de vista son
-proyecciones, no transformaciones invertibles: la construcción requiere un
-mapeo explícito.
+- [Qué problema resuelve](#qué-problema-resuelve)
+- [Conceptos mínimos](#conceptos-mínimos)
+- [Instalación](#instalación)
+- [Primeros pasos](#primeros-pasos)
+- [Recorrido completo](#recorrido-completo)
+- [Cómo se escribe un mapeo](#cómo-se-escribe-un-mapeo)
+- [Referencia de funciones](#referencia-de-funciones)
+- [Cómo encaja con los demás paquetes](#cómo-encaja-con-los-demás-paquetes)
+- [Formatos de entrada y salida](#formatos-de-entrada-y-salida)
+- [Errores frecuentes](#errores-frecuentes)
+- [Preguntas frecuentes](#preguntas-frecuentes)
+- [Seguridad, privacidad y límites](#seguridad-privacidad-y-límites)
+- [Estado, versiones y evidencia](#estado-versiones-y-evidencia)
+- [Desarrollo y pruebas](#desarrollo-y-pruebas)
+- [Cómo citar](#cómo-citar)
+- [Licencia y marcas](#licencia-y-marcas)
 
-## Inicio rápido (datos ficticios)
+## Qué problema resuelve
+
+Imagina un consultorio que guarda sus datos en tres hojas: personas, atenciones y
+pesos. Otro sistema los pide en FHIR. No basta con convertir cada hoja por
+separado, porque las fichas se apuntan unas a otras:
+
+- ¿Cada peso apunta a una persona que existe?
+- ¿Hay dos personas con el mismo identificador?
+- ¿El peso `72.00` sigue siendo `72.00`, o se convirtió en `72`?
+
+`fhirbuild` construye todas las fichas juntas y comprueba esos enlaces antes de
+escribir el archivo. Si algo no cuadra, se detiene y te dice qué enlace falla.
+
+**Úsalo cuando:**
+
+- tienes tablas de R (de un CSV, una hoja de cálculo o una consulta SQL) y quieres
+  recursos FHIR R4;
+- las tablas se relacionan entre sí por identificadores;
+- quieres un archivo NDJSON o un Bundle para revisarlo antes de entregarlo.
+
+**No lo uses para:**
+
+- enviar datos a un servidor;
+- validar perfiles nacionales, terminologías o reglas clínicas;
+- adivinar cómo se corresponden tus columnas con FHIR: el mapeo lo escribes tú;
+- construir recursos R5 o R6, o convertir mensajes HL7 v2;
+- anonimizar datos.
+
+Si solo tienes una tabla y no hay enlaces que comprobar, quizá te baste con
+[fhirviews](https://github.com/f-slg/fhirviews), que es el motor que usa este
+paquete.
+
+## Conceptos mínimos
+
+| Término | Qué significa aquí |
+|---|---|
+| **FHIR R4** | La versión 4.0.1 del estándar de HL7 para intercambiar datos de salud. |
+| **Recurso** | Una ficha FHIR en JSON: una persona (`Patient`), una atención (`Encounter`), una medición (`Observation`). |
+| **`id`** | El identificador de la ficha. Junto con el tipo forma su clave: `Patient/demo-p1`. |
+| **Referencia** | El enlace de una ficha a otra: `"subject": {"reference": "Patient/demo-p1"}`. |
+| **Mapeo** | Tus instrucciones: qué columna va a qué campo FHIR. |
+| **Fuente** | Una tabla unida a su mapeo. |
+| **Grafo** | El conjunto de todas las fichas y sus enlaces, ya comprobado. |
+| **Manifiesto** | Dos tablas con las fichas y los enlaces del grafo. |
+| **NDJSON** | Un archivo de texto con una ficha JSON por línea. |
+| **Bundle** | Un único JSON que agrupa varias fichas. |
+| **LOINC** | Catálogo internacional de códigos para mediciones. `29463-7` es el peso corporal. |
+
+## Instalación
+
+### Qué necesitas
+
+| Requisito | Detalle |
+|---|---|
+| R | 4.1.0 o posterior |
+| Paquetes de R | `fhirviews` (0.5.1 o posterior) y `jsonlite` |
+| Red | Solo para instalar. Las funciones de `fhirbuild` no se conectan a internet. |
+
+`fhirbuild` está escrito solo en R y no se compila. `fhirviews` sí necesita
+paquetes con partes compiladas, como `V8`, `curl` y `openssl`:
+
+- **Windows y macOS**: CRAN suele ofrecerlos ya compilados y no tienes que
+  instalar nada más.
+- **Linux**: si se instalan desde el código fuente, necesitas un compilador y
+  bibliotecas del sistema. En Debian y Ubuntu suelen ser `r-base-dev`,
+  `libcurl4-openssl-dev`, `libssl-dev` y `libnode-dev`. Si falta alguna, el
+  mensaje de instalación te dice cuál.
+
+### Instalar
 
 ```r
-install.packages("fhirviews")
-install.packages("remotes")
-remotes::install_github("f-slg/fhirbuild")
+install.packages(c("fhirviews", "jsonlite", "remotes"))
+remotes::install_github("f-slg/fhirbuild", upgrade = "never")
+```
+
+`fhirviews` está en CRAN. `fhirbuild` se instala desde GitHub. Varios commits
+comparten el número 0.1.0.9000: si quieres repetir un trabajo más adelante, añade
+`ref = "<sha-del-commit>"`.
+
+### Comprobar la instalación
+
+```r
+library(fhirbuild)
+packageVersion("fhirbuild")
+packageVersion("fhirviews") >= "0.5.1"
+```
+
+```text
+[1] ‘0.1.0.9000’
+[1] TRUE
+```
+
+Para la ayuda, escribe `?build_graph`: las siete funciones comparten una sola
+página, en inglés.
+
+## Primeros pasos
+
+Una persona ficticia con un peso. Copia y pega:
+
+```r
 library(fhirbuild)
 
-pacientes <- build_source(
+personas <- build_source(
   data.frame(id_persona = "demo-p1"),
   build_mapping("Patient", fields = c(id = "id_persona"))
 )
 
-observaciones <- build_source(
-  data.frame(id_registro = "demo-o1", id_persona = "demo-p1",
-             peso = "72.00"),
-  build_mapping("Observation",
-    fields = c(id = "id_registro",
+pesos <- build_source(
+  data.frame(id_peso = "demo-o1", id_persona = "demo-p1", kg = "72.00"),
+  build_mapping(
+    "Observation",
+    fields = c(
+      id = "id_peso",
       "subject.reference" = "id_persona",
-      "valueQuantity.value" = "peso"),
-    constants = list(status = "final",
+      "valueQuantity.value" = "kg"
+    ),
+    constants = list(
+      status = "final",
       "code.coding[0].system" = "http://loinc.org",
       "code.coding[0].code" = "29463-7",
-      "valueQuantity.unit" = "kg"),
-    references = c("subject.reference" = "Patient"))
+      "valueQuantity.unit" = "kg"
+    ),
+    references = c("subject.reference" = "Patient")
+  )
 )
 
-grafo <- build_graph(list(pacientes = pacientes,
-                         observaciones = observaciones))
+grafo <- build_graph(list(personas = personas, pesos = pesos))
+grafo
 build_manifest(grafo)
-build_bundle_json(grafo, base_url = "https://example.invalid/fhir")
-build_write(grafo, "demo.ndjson")
 ```
 
-Los tipos R4 admitidos dependen de la versión instalada de `fhirviews`.
-Si esta no ofrece un catálogo, se admiten Patient, Observation, Encounter,
-Condition, Immunization, Specimen y DiagnosticReport. Se comprueban las
-identidades repetidas entre tablas y las referencias literales relativas.
-Se conservan el orden y los decimales cuando se dispone de su representación
-original.
+```text
+<fhirbuild_graph> 2 resource(s); 1 literal reference(s); policy: closed
+$resources
+                  key   source
+1     Patient/demo-p1 personas
+2 Observation/demo-o1    pesos
 
-Si el constructor admite recursos contenidos, `#id` se resuelve dentro del
-recurso que los contiene y `#` permite que un recurso contenido apunte a su
-contenedor. El manifiesto registra `contained` y `container`, respectivamente.
-Según las [reglas de referencias de R4](https://hl7.org/fhir/R4/references.html),
-un enlace a un recurso tiene un tratamiento distinto del de una URI.
-Por ejemplo, la dirección del material educativo de una vacuna en
-[`Immunization.education.reference`](https://hl7.org/fhir/R4/immunization-definitions.html#Immunization.education.reference)
-se conserva en el Bundle sin crear una relación en el grafo.
+$references
+               source              path          target resolution
+1 Observation/demo-o1 subject.reference Patient/demo-p1      local
+```
 
-Se comprueba que el ejemplo maneje exclusivamente datos ficticios.
-La política por defecto rechaza referencias sin resolver.
-La política explícita `allow_external` deja constancia de referencias
-relativas ausentes o HTTP(S) externas sin resolverlas ni acceder a ellas.
-
-Los Bundles no vacíos requieren una raíz RESTful explícita para generar
-identidades fullUrl sin versión. La raíz HTTP(S) debe omitir credenciales,
-parámetros de consulta, fragmentos y segmentos de historial. El puerto
-opcional debe estar entre 1 y 65535. El ejemplo usa un dominio reservado al
-que no se accede.
-
-El Bundle de tipo `transaction` es una previsualización con solicitudes
-PUT, que **podrían reemplazar recursos** si se enviaran a un servidor.
-El paquete no los envía ni sustituye la comprobación adicional de los
-perfiles clínicos, las terminologías o la autorización del servidor.
-
-
-## Preparación de versión: código separado de main
-
-La rama principal conserva la base 0.1.0.9000. La versión propuesta **0.2.0**
-está preparada y probada como código fuente, no publicada ni enviada a CRAN.
-Consulte [fuente exacta 5daf912](https://github.com/f-slg/fhirbuild/tree/5daf912fe55df48e7f20b7c8cda103540d83495c),
-[preflight de publicación](https://github.com/f-slg/fhirbuild/blob/5daf912fe55df48e7f20b7c8cda103540d83495c/CRAN-PREFLIGHT.md) y [congelación final de cinco fuentes](https://github.com/f-slg/fhircore/blob/qa/final-five-source-freeze-no-submission/docs/FINAL-FIVE-SOURCE-FREEZE.md).
-Este último contiene pines, SHA-256 y paquete temporal de tarballs; si necesita
-conservar bytes exactos, descargue el artefacto antes de que expire.
-
-Las pruebas de fuente 0.2.0 con fhirviews publicado 0.5.1 y fhircore 0.1.0
-propuesto incluyeron R release y devel sin errores, advertencias ni notas
-([CI 51988157304](https://github.com/f-slg/fhirbuild/actions/runs/51988157304)).
-La congelación posterior con fhirviews 0.6.0 y fhircore 0.1.0 verificó instalación
-conjunta y pequeños ejemplos sintéticos sin salida de red
-([CI 52006642444](https://github.com/f-slg/fhircore/actions/runs/52006642444)).
-No equivale a disponibilidad CRAN, aprobación ni comprobaciones remotas incoming.
-Faltan requisitos de disponibilidad de dependencias, revisión del mantenedor,
-comprobaciones incoming y autorización escrita del nombre FHIR.
-
-Instalación únicamente en biblioteca aislada tras revisar fuentes:
+Qué ves: hay dos fichas y un enlace, y ese enlace es `local`, es decir, apunta a
+una ficha que está en el mismo grafo. Ahora mira el JSON:
 
 ```r
-install.packages("remotes")
-remotes::install_github("f-slg/fhirviews",
-    ref = "364106e780db7719f5d8e84be09b21ceddd60be9", upgrade = "never")
-remotes::install_github("f-slg/fhircore",
-    ref = "af19c2e66c9910ada47d05b273dc464cea5b518f", upgrade = "never")
-remotes::install_github("f-slg/fhirbuild",
-    ref = "5daf912fe55df48e7f20b7c8cda103540d83495c", upgrade = "never")
-library(fhirbuild)
-build_capabilities()
+bundle <- build_bundle_json(grafo, base_url = "https://ejemplo.invalid/fhir")
+jsonlite::prettify(bundle, indent = 2)
 ```
 
-Ejemplo de la nueva API (requiere carpeta local de modelos oficiales R4
-extraídos, obtenidos y verificados independientemente; no descarga por API):
+```text
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "https://ejemplo.invalid/fhir/Patient/demo-p1",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "demo-p1"
+      }
+    },
+    {
+      "fullUrl": "https://ejemplo.invalid/fhir/Observation/demo-o1",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "demo-o1",
+        "subject": {
+          "reference": "Patient/demo-p1"
+        },
+        "valueQuantity": {
+          "value": 72.00,
+          "unit": "kg"
+        },
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "29463-7"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
+
+```
+
+El peso sigue siendo `72.00`. `https://ejemplo.invalid/fhir` es una dirección que
+no existe; solo sirve para dar nombre a las fichas y nadie la visita.
+
+## Recorrido completo
+
+Un consultorio ficticio con tres hojas. Vas a construir las fichas, encontrar un
+error de datos, corregirlo y guardar el resultado.
+
+### Paso 1. Prepara las tablas
 
 ```r
-modelo <- build_core_model(
-    "local/r4/package", "4.0.1", candidate_sha = NULL,
-    expected_manifest =
-      "sha256:610c62e18e2a4b1fc332da171113c4a1556c9a64e3320711bc09bfb1e91a8245")
-build_core_catalog(modelo)
-build_core_elements(modelo, "Observation")
-resultado <- build_structural(modelo, list(resourceType = "Patient",
-    id = "DEMO-P", active = TRUE, birthDate = "2000-02-29"))
-resultado$resource
-resultado$diagnostics
-parametros <- build_parameters(modelo, list(
-    list(name = "demo", valueString = "Ejemplo ficticio"),
-    list(name = "count", valueInteger = 2L)))
-parametros$json
+personas <- data.frame(
+  id = c("demo-p1", "demo-p2"),
+  apellido = c("Paredes", "Salazar"),
+  nombre = c("Ana", "Jorge"),
+  sexo = c("F", "M"),
+  nacimiento = as.Date(c("1988-04-12", "1975-11-30"))
+)
+
+atenciones <- data.frame(
+  id = c("demo-e1", "demo-e2"),
+  id_persona = c("demo-p1", "demo-p2"),
+  dia = as.Date(c("2026-03-02", "2026-03-03"))
+)
+
+pesos <- data.frame(
+  id = c("demo-o1", "demo-o2", "demo-o3"),
+  id_persona = c("demo-p1", "demo-p2", "demo-p9"),
+  id_atencion = c("demo-e1", "demo-e2", NA),
+  dia = as.Date(c("2026-03-02", "2026-03-03", "2026-03-04")),
+  kg = c("61.50", "80.00", "75.20")
+)
 ```
 
-Parameters admite siete primitivas explícitas, una capa de partes anidadas
-y un subconjunto de recursos embebidos, no cualquier operación FHIR. El grafo
-de la versión propuesta conserva referencias históricas: solo resuelve
-localmente un objetivo con meta.versionId exacto; por defecto rechaza indeterminadas.
-Las capacidades dependen del motor instalado, no del número de versión solamente.
+Dos detalles:
 
-## Matriz de evidencia de desarrollo (ramas separadas)
+- Los pesos son **texto**. Así se conservan los ceros finales. Si fueran números,
+  `80.00` se escribiría `80`.
+- El tercer peso apunta a `demo-p9`, que no está en la lista de personas. Es el
+  error que vamos a encontrar.
 
-- R4: 147 instancias construidas desde mapeos de 143 tipos ordinarios con
-  candidato fhirviews PR49; 53 tipos con al menos un grafo cerrado. Bundle,
-  Binary y Parameters son rutas especiales. **No disponible automáticamente
-  con fhirviews estable 0.5.1/0.6.0**.
-- 776/776 subconjuntos estructurales requeridos, 776 campos desconocidos
-  rechazados: DSTU2 94, STU3 117, R4 146, R4B 141, R5 158, R6 snapshot 120
-  (experimental). 38 verificaciones semánticas R4/R5 de alcance acotado.
-  [CI integrado](https://github.com/f-slg/fhirbuild/actions/runs/51995331443).
-  No equivale a constructores completos o convertidores universales, ni
-  validación de perfiles, terminologías, invariantes o equivalencia clínica.
-- Adaptadores de alcance sintético: inspección histórica DSTU1 Patient,
-  V3 ITI-44 alta de paciente, CDA R2 archivo opaco en
-  DocumentReference/Binary sin traducción clínica. ADT v2.5.1 A01/A04
-  R–Rust con Windows/Linux 100 mensajes (75 aceptados, 25 rechazados)
-  [CI](https://github.com/f-slg/fhirbuild/actions/runs/52002337836);
-  [ORU R01 laboratorio restringido](https://github.com/f-slg/fhirbuild/blob/experiment/native-oru-r4-lab-subset/docs/ORU-R4-LAB-SUBSET-EVIDENCE.md)
-  separado, no conversión general a R4/R5/R6. Runner externo de confianza
-  con huella aprobada; no binarios Rust en el tarball R propuesto.
-- Validación independiente: [replay oficial R4 146 casos](https://github.com/f-slg/fhircore/blob/qa/final-five-source-freeze-no-submission/docs/OFFICIAL-VALIDATOR-R4-ALL-146.md)
-  generó 146 resultados; 59 sin errores/fatales, 87 con errores. HAPI
-  aceptó 145/146 en otra ejecución y rechazó Parameters en su operación.
-  Un [grafo sintético de vigilancia cerrado](https://github.com/f-slg/fhircore/blob/qa/final-five-source-freeze-no-submission/docs/OFFICIAL-VALIDATOR-SURVEILLANCE-GRAPH.md) resolvió ocho errores
-  de referencia de los recursos sueltos, con cero errores y 12 advertencias
-  conservadas; controles negativos de código y referencia confirmados.
-  Las pruebas no certifican conformidad global, clínica, privacidad,
-  seguridad institucional, producción ni autorización gubernamental.
+### Paso 2. Traduce los códigos
 
-### QA reproducible reciente — actualizado 2026-12-27 (UTC)
+FHIR solo acepta `male`, `female`, `other` o `unknown` en `gender`. Tradúcelo tú
+antes de mapear:
 
-Estas evidencias pertenecen a ramas aisladas de desarrollo/QA, **no a main ni
-al tarball 0.2.0 congelado**. R sigue siendo la interfaz pública; los módulos
-nativos son experimentos internos opcionales.
+```r
+personas$genero <- c(F = "female", M = "male")[personas$sexo]
+personas[, c("id", "sexo", "genero")]
+```
 
-| Experimento | Evidencia exacta y límites |
+```text
+       id sexo genero
+1 demo-p1    F female
+2 demo-p2    M   male
+```
+
+### Paso 3. Escribe un mapeo por tabla
+
+A la izquierda va el campo FHIR y a la derecha tu columna.
+
+```r
+mapa_personas <- build_mapping(
+  "Patient",
+  fields = c(
+    id = "id",
+    "name[0].family" = "apellido",
+    "name[0].given[0]" = "nombre",
+    gender = "genero",
+    birthDate = "nacimiento"
+  )
+)
+
+mapa_atenciones <- build_mapping(
+  "Encounter",
+  fields = c(id = "id", "subject.reference" = "id_persona", "period.start" = "dia"),
+  constants = list(
+    status = "finished",
+    "class.system" = "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+    "class.code" = "AMB"
+  ),
+  references = c("subject.reference" = "Patient")
+)
+
+mapa_pesos <- build_mapping(
+  "Observation",
+  fields = c(
+    id = "id",
+    "subject.reference" = "id_persona",
+    "encounter.reference" = "id_atencion",
+    effectiveDateTime = "dia",
+    "valueQuantity.value" = "kg"
+  ),
+  constants = list(
+    status = "final",
+    "code.coding[0].system" = "http://loinc.org",
+    "code.coding[0].code" = "29463-7",
+    "code.text" = "Peso corporal",
+    "valueQuantity.unit" = "kg",
+    "valueQuantity.system" = "http://unitsofmeasure.org",
+    "valueQuantity.code" = "kg"
+  ),
+  references = c("subject.reference" = "Patient",
+                 "encounter.reference" = "Encounter")
+)
+```
+
+`references` dice a qué tipo apunta cada enlace. Con eso, `demo-p1` se convierte
+en `Patient/demo-p1`.
+
+### Paso 4. Une cada tabla con su mapeo
+
+```r
+fuentes <- list(
+  personas   = build_source(personas, mapa_personas),
+  atenciones = build_source(atenciones, mapa_atenciones),
+  pesos      = build_source(pesos, mapa_pesos)
+)
+names(fuentes)
+```
+
+```text
+[1] "personas"   "atenciones" "pesos"
+```
+
+### Paso 5. Construye el grafo y encuentra el error
+
+```r
+grafo <- build_graph(fuentes)
+```
+
+```text
+Error: Graph has 1 unresolved or unsupported literal reference(s).
+```
+
+El mensaje no incluye identificadores, para que no acaben en un registro. El
+detalle está dentro del error:
+
+```r
+fallo <- tryCatch(build_graph(fuentes), error = function(e) e)
+fallo$references
+```
+
+```text
+               source              path          target resolution
+7 Observation/demo-o3 subject.reference Patient/demo-p9    missing
+```
+
+El peso `demo-o3` apunta a una persona que falta.
+
+### Paso 6. Corrige y repite
+
+Lo correcto es averiguar por qué falta esa persona. Para este ejemplo, se aparta
+la fila:
+
+```r
+fuentes$pesos <- build_source(pesos[pesos$id_persona %in% personas$id, ], mapa_pesos)
+grafo <- build_graph(fuentes)
+grafo
+```
+
+```text
+<fhirbuild_graph> 6 resource(s); 6 literal reference(s); policy: closed
+```
+
+### Paso 7. Revisa el manifiesto
+
+```r
+manifiesto <- build_manifest(grafo)
+manifiesto$resources
+manifiesto$references
+```
+
+```text
+                  key     source
+1     Patient/demo-p1   personas
+2     Patient/demo-p2   personas
+3   Encounter/demo-e1 atenciones
+4   Encounter/demo-e2 atenciones
+5 Observation/demo-o1      pesos
+6 Observation/demo-o2      pesos
+               source                path            target resolution
+1   Encounter/demo-e1   subject.reference   Patient/demo-p1      local
+2   Encounter/demo-e2   subject.reference   Patient/demo-p2      local
+3 Observation/demo-o1   subject.reference   Patient/demo-p1      local
+4 Observation/demo-o1 encounter.reference Encounter/demo-e1      local
+5 Observation/demo-o2   subject.reference   Patient/demo-p2      local
+6 Observation/demo-o2 encounter.reference Encounter/demo-e2      local
+```
+
+Compara el número de fichas con el número de filas de tus tablas. El orden es el
+de las fuentes y, dentro de cada una, el de sus filas.
+
+### Paso 8. Guarda el archivo
+
+```r
+carpeta <- tempfile("salida-")
+dir.create(carpeta)
+archivo <- file.path(carpeta, "consultorio.ndjson")
+
+build_write(grafo, archivo)
+lineas <- readLines(archivo, encoding = "UTF-8")
+length(lineas)
+cat(lineas[c(1, 5)], sep = "\n")
+```
+
+```text
+[1] 6
+{"resourceType":"Patient","id":"demo-p1","name":[{"family":"Paredes","given":["Ana"]}],"gender":"female","birthDate":"1988-04-12"}
+{"resourceType":"Observation","id":"demo-o1","subject":{"reference":"Patient/demo-p1"},"encounter":{"reference":"Encounter/demo-e1"},"effectiveDateTime":"2026-03-02","valueQuantity":{"value":61.50,"unit":"kg","system":"http://unitsofmeasure.org","code":"kg"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"29463-7"}],"text":"Peso corporal"}}
+```
+
+Hay una línea por ficha. `build_write()` no reemplaza un archivo que ya existe:
+
+```r
+build_write(grafo, archivo)
+```
+
+```text
+Error: Output exists; set overwrite = TRUE only to replace it.
+```
+
+Si de verdad quieres reemplazarlo, usa `overwrite = TRUE`.
+
+### Paso 9. Si te piden un Bundle
+
+```r
+archivo_bundle <- file.path(carpeta, "consultorio.json")
+build_write(grafo, archivo_bundle, format = "collection",
+            base_url = "https://ejemplo.invalid/fhir")
+
+leido <- jsonlite::fromJSON(archivo_bundle, simplifyVector = FALSE)
+leido$type
+length(leido$entry)
+leido$entry[[5]]$fullUrl
+```
+
+```text
+[1] "collection"
+[1] 6
+[1] "https://ejemplo.invalid/fhir/Observation/demo-o1"
+```
+
+### Paso 10. Vista previa de una transacción
+
+Un Bundle `transaction` añade a cada ficha la orden que recibiría un servidor:
+
+```r
+previa <- build_bundle_json(grafo, "transaction",
+                            base_url = "https://ejemplo.invalid/fhir")
+str(jsonlite::fromJSON(previa, simplifyVector = FALSE)$entry[[1]]$request)
+```
+
+```text
+List of 2
+ $ method: chr "PUT"
+ $ url   : chr "Patient/demo-p1"
+```
+
+> **Cuidado:** es solo una vista previa. `PUT` crea la ficha o **reemplaza** la que
+> ya tenga ese id. Este paquete no la envía. Antes de hacerlo con otra
+> herramienta, comprueba el servidor de destino, sus permisos y sus perfiles.
+
+## Cómo se escribe un mapeo
+
+### Rutas de los campos
+
+| Quieres | Escribe | Ejemplo |
+|---|---|---|
+| Un campo simple | su nombre | `birthDate` |
+| Un campo dentro de otro | un punto | `period.start` |
+| Un campo que se repite | un índice que empieza en 0 | `name[0].family` |
+| Un campo con varios tipos posibles (`value[x]`) | el nombre con el tipo al final | `valueQuantity.value`, `effectiveDateTime` |
+| Todos los valores de una columna de tipo lista | `[]` al final | `name[0].given[]` |
+| Un enlace | termina en `.reference` | `subject.reference` |
+
+Los campos que se repiten necesitan siempre índice o `[]`; los simples no lo
+admiten. `id` es obligatorio en todos los mapeos.
+
+Ejemplo con una columna de tipo lista:
+
+```r
+varias <- data.frame(id = "demo-p3")
+varias$nombres <- I(list(c("Ana", "Lucía")))
+g <- build_graph(list(p = build_source(
+  varias,
+  build_mapping("Patient", fields = c(id = "id", "name[0].given[]" = "nombres"))
+)))
+cat(build_bundle_json(g, base_url = "https://ejemplo.invalid/fhir"))
+```
+
+```text
+{"resourceType":"Bundle","type":"collection","entry":[{"fullUrl":"https://ejemplo.invalid/fhir/Patient/demo-p3","resource":{"resourceType":"Patient","id":"demo-p3","name":[{"given":["Ana","Lucía"]}]}}]}
+```
+
+### Columnas, constantes y enlaces
+
+- `fields`: el valor cambia en cada fila y viene de una columna.
+- `constants`: el valor es igual en todas las filas.
+- `references`: para un campo `.reference`, indica el tipo de destino. La columna
+  lleva solo el id (`demo-p1`). Sin `references`, la columna debe llevar la
+  referencia completa (`Patient/demo-p1`).
+
+### Qué ocurre con cada tipo de dato
+
+| En R | En FHIR |
 |---|---|
-| Fase 2 de desarrollo integrada | [7e722bcc](https://github.com/f-slg/fhirbuild/tree/7e722bccce608be7ac301051a728b58601576bc0), [CI 52022656023](https://github.com/f-slg/fhirbuild/actions/runs/52022656023), core 429a67d y views 8c5f480 exactos. Contrato de proveedor/modelo, identidad/grafo, adaptadores R4 e informes OperationOutcome sin red. No publicación. |
-| HL7 v2.5.1 A01/I → R5 5.0.0 | [API y fixture](https://github.com/f-slg/fhirbuild/blob/bbbfefebb8524e89b0b90cfec64387d22a60fac0/tests/testthat/test-hl7v2-r5-adt.R), [CI 52024789673](https://github.com/f-slg/fhirbuild/actions/runs/52024789673), 46 aserciones R agregadas. Solo admisión hospitalaria ficticia Patient + Encounter, class como CodeableConcept repetible, identidad y huellas. El wire exacto generado (SHA256 `18b36c0307b1b23734a349b0a6d6b8620747c3da025311009e0478ef4af3ce9d`) se comprobó sin reserialización con Validator oficial 7.0.11 y seis paquetes fijados [CI independiente 52025221925](https://github.com/f-slg/fhircore/actions/runs/52025221925): cero errores/fatales, cuatro advertencias conservadas de URI ficticia/narrativa; control de referencia ausente, un error. No conversor general HL7 v2/R4→R5. |
-| Rust interno desde R | [Informe de portabilidad](https://github.com/f-slg/fhirbuild/blob/qa/internal-er7-rcall-portability/docs/QA-INTERNAL-ER7-PORTABILITY.md), [CI 52022267886](https://github.com/f-slg/fhirbuild/actions/runs/52022267886), exacto `6ad78f0f4a567eb5414a3137b42e10ef03810fe2`, 3/3 rutas .Call reales: Linux R4.1.3 x86_64, Windows R4.6.2 UCRT GNU Rtools, macOS R4.6.2 ARM64. Cada una 20 ADT (15 aceptados, 5 rechazados), 3 ORU exactos, 10 entradas malformadas, 10 rechazos ABI y controles de origen/GC; mismas huellas portables. Biblioteca temporal estática sin ejecutable externo; no instalada por el paquete. [CI Linux previo 52019488424](https://github.com/f-slg/fhirbuild/actions/runs/52019488424): paridad 100 ADT y 7 ORU, ADT interno 0.312 s, individual 1.178 s, lote 0.305 s en un runner; no equivale a rendimiento global o SLA. |
-| CDA R2 XSD normativo antes del archivo | [Informe QA](https://github.com/f-slg/fhirbuild/blob/qa/cda-normative-schema-gate/docs/CDA-XSD-PREARCHIVE-GATE-QA.md), [CI 52024630846](https://github.com/f-slg/fhirbuild/actions/runs/52024630846), exacto `bec604dbfe660faacd9c56b1bf76a76401e04da7`. Seis huellas XSD locales, dos XML sintéticos admitidos con bytes originales, cuatro casos inválidos y controles DTD/PI/schemaLocation rechazados antes del archivo; XSD alterado también rechazado. Wrapper opt-in de QA, no API instalada, no valida firmas, plantillas ni equivalencia clínica. |
-| Perfil publicado IPA Patient STU1 1.0.0 R4 | [Perfil oficial](https://hl7.org/fhir/uv/ipa/STU1/StructureDefinition-ipa-patient.html), [informe](https://github.com/f-slg/fhirbuild/blob/qa/official-ipa-profile-outcome/docs/QA-IPA-PROFILE-OUTCOME.md), [CI 52031133781](https://github.com/f-slg/fhirbuild/actions/runs/52031133781), exacto `d858c08dd3facb08946afc0f395615a70816da0b`. Validator oficial 7.0.11, ocho paquetes con huellas, sin salida de red/servidor terminológico. Patient base sin identifier 0E/1W; IPA positivo 0E/3W; IPA sin identifier 1E/2W. La API instalada `build_outcome_report()` vinculó bytes y configuración de perfil, conservó incidencias y puso el negativo en cuarentena; evidencia obsoleta/incompatible rechazada. No ejecuta el validador ni certifica autenticidad externa. IPA aparece declarado en el ejemplo Patient del Vulcan RWD publicado, no equivale a implementación completa IPA/Vulcan. |
+| `NA` o texto vacío | El campo se omite en esa fila |
+| `Date` | Fecha `AAAA-MM-DD` |
+| `POSIXct` | Fecha y hora en UTC, terminada en `Z` |
+| Texto `"72.00"` en un campo decimal | `72.00`, tal cual |
+| Número `72.00` en un campo decimal | `72`: R no guarda los ceros finales |
+| `factor` | Su texto |
+| `TRUE` o `FALSE` en un campo booleano | `true` o `false`. No valen `"sí"` ni `1` |
 
-#### Ejemplo R5 opt-in (solo fuente experimental)
-
-Requiere biblioteca R aislada, revisión independiente de las dependencias,
-modelo oficial R5 extraído y verificado localmente, runner compilado de
-confianza con SHA aprobado. No supone descarga automática de modelos ni
-ejecución de programas arbitrarios.
+> **Una referencia vacía no es un error.** Si la columna del paciente tiene `NA`,
+> la ficha se construye sin ese enlace y el grafo la acepta. Cuenta los `NA` de tus
+> columnas de enlace antes de construir.
 
 ```r
-remotes::install_github("f-slg/fhirviews",
-    ref = "8c5f4805699398f66080965fe4de7cf87510d8de", upgrade = "never")
-remotes::install_github("f-slg/fhircore",
-    ref = "429a67d2ad7d8d9bf42ba85bcd0937fdb763a607", upgrade = "never")
-remotes::install_github("f-slg/fhirbuild",
-    ref = "bbbfefebb8524e89b0b90cfec64387d22a60fac0", upgrade = "never")
-library(fhirbuild)
-modelo <- build_core_model("local/r5/package", "5.0.0",
-    candidate_sha = "429a67d2ad7d8d9bf42ba85bcd0937fdb763a607",
-    expected_manifest =
-      "sha256:f5f9b92e2c9556f82891795bf0d18b870019a4e296ea8b3d456efd440f95b2e1")
-# Solo tras preparar el runner y validar sus bytes:
-# resultado <- build_hl7v2_r5_adt(mensaje, modelo, runner, sha_runner_aprobado)
-# resultado$bundle_json
-# resultado$ledger
+sin_enlace <- pesos[1, ]
+sin_enlace$id_persona <- NA
+g <- build_graph(list(personas = fuentes$personas, atenciones = fuentes$atenciones,
+                      pesos = build_source(sin_enlace, mapa_pesos)))
+build_manifest(g)$references[, c("source", "path", "resolution")]
 ```
 
-La [documentación del adaptador R5](https://github.com/f-slg/fhirbuild/blob/experiment/native-adt-r5-admission/docs/EXPERIMENT-ADT-R5-ADMISSION.md)
-contiene fixture ficticio, exclusiones y trazabilidad. Su estado
-`official_validator = "not_run"` es intencional: el replay independiente del
-wire exacto se informa arriba. Los pasos CI de Rust preparan dependencias
-verificadas antes de compilar offline; Linux sin salida de red,
-Windows/macOS sin afirmación de aislamiento a nivel SO. Antes de incorporar el
-módulo se requiere revisar [requisitos CRAN de Rust](https://cran.r-project.org/web/packages/using_rust.html),
-derechos, vendoring, toolchain y fuentes. El tarball estable propuesto sigue sin
-laboratorio Rust. Consulte los informes y workflows de QA para CDA/IPA; los
-modelos, XSD e IG externos se preparan aparte con huellas, no se redistribuyen
-como contenido copiado del paquete.
+```text
+               source                path resolution
+1   Encounter/demo-e1   subject.reference      local
+2   Encounter/demo-e2   subject.reference      local
+3 Observation/demo-o1 encounter.reference      local
+```
 
-[fhircore](https://github.com/f-slg/fhircore) centraliza modelos e identidad,
-[fhirstack](https://github.com/f-slg/fhirstack) prueba la integración con pines
-y [fhircdm](https://github.com/f-slg/fhircdm) es independiente,
-orientado a CDM, con OMOP CDM 5.4 como primer adaptador sintético acotado (tres tablas en main); no forma parte de
-las cinco fuentes congeladas. No incluir datos reales, identificadores clínicos
-ni credenciales en pruebas públicas. Licencia MIT del código original, derechos
-de estándares/terminologías independientes; no representa aval oficial de
-HL7/OHDSI. Permiso del nombre FHIR pendiente para publicación formal.
+Falta el enlace `subject.reference` de `demo-o1` y no hubo ningún aviso.
 
-Consulte los criterios y las limitaciones de la [hoja de ruta](ROADMAP.md).
-No publique registros clínicos reales o credenciales en issues. Licencia MIT.
+### Tipos de recurso admitidos
 
-HL7® y FHIR® son marcas registradas de Health Level Seven International. Su uso no constituye respaldo de HL7.
+Dependen de la versión de `fhirviews` que tengas:
+
+| Versión de fhirviews | Tipos que puedes construir |
+|---|---|
+| 0.5.1 (CRAN) y 0.6.0 | `Patient`, `Observation`, `Encounter`, `Condition`, `Immunization`, `Specimen`, `DiagnosticReport` |
+| 0.6.0.9000 (desarrollo) | Los 143 de su catálogo `fhirviews::fhir_mapping_resources()`. Solo 19 tienen el nivel `verified`; el resto, `general` |
+
+Campos obligatorios de los siete tipos comunes, además de `id`:
+
+| Tipo | Campos obligatorios |
+|---|---|
+| `Patient` | ninguno |
+| `Specimen` | ninguno |
+| `Observation` | `status`, `code` |
+| `DiagnosticReport` | `status`, `code` |
+| `Encounter` | `status`, `class` |
+| `Condition` | `subject` |
+| `Immunization` | `status`, `vaccineCode`, `patient` y una fecha: `occurrenceDateTime` u `occurrenceString` |
+
+Son los mínimos de FHIR R4. Un perfil nacional suele pedir más.
+
+## Referencia de funciones
+
+El paquete exporta siete funciones.
+
+| Función | Para qué sirve | Qué devuelve |
+|---|---|---|
+| [`build_mapping()`](#build_mapping) | Declarar qué columna va a qué campo | Un mapeo |
+| [`build_source()`](#build_source) | Unir una tabla con su mapeo | Una fuente |
+| [`build_graph()`](#build_graph) | Construir las fichas y comprobar los enlaces | Un grafo |
+| [`build_manifest()`](#build_manifest) | Ver las fichas y los enlaces | Lista con dos tablas |
+| [`build_resources()`](#build_resources) | Sacar las fichas para usarlas con `fhirviews` | Colección de `fhirviews` |
+| [`build_bundle_json()`](#build_bundle_json) | Obtener un Bundle como texto | Texto JSON |
+| [`build_write()`](#build_write) | Guardar un archivo | La ruta, sin mostrarla |
+
+### `build_mapping()`
+
+| Argumento | Acepta | Por defecto |
+|---|---|---|
+| `resource` | Un tipo de recurso admitido, como `"Patient"` | Obligatorio |
+| `fields` | Vector de texto con nombres: `c(campo_FHIR = "columna")` | `character()` |
+| `constants` | Lista con nombres: `list(campo_FHIR = valor)`. Debe ser `list()`, no `c()` | `list()` |
+| `references` | Vector con nombres: `c("subject.reference" = "Patient")` | `character()` |
+
+Devuelve un objeto `fhirbuild_mapping`. Comprueba en ese momento que los campos
+existen en R4, que no se repiten y que el tipo del enlace está permitido. No mira
+tus datos.
+
+```r
+mapa <- build_mapping("Patient", fields = c(id = "codigo"))
+class(mapa)
+mapa$resource
+```
+
+```text
+[1] "fhirbuild_mapping"
+[1] "Patient"
+```
+
+### `build_source()`
+
+| Argumento | Acepta | Por defecto |
+|---|---|---|
+| `data` | Un `data.frame` con una fila por ficha y columnas sin nombres repetidos | Obligatorio |
+| `mapping` | El resultado de `build_mapping()` | Obligatorio |
+
+Devuelve un objeto `fhirbuild_source`. Solo comprueba que están las columnas; los
+valores se revisan en `build_graph()`. Guarda la tabla completa, también las
+columnas que no usas.
+
+```r
+fuente <- build_source(data.frame(codigo = "demo-p1", nota = "sin usar"), mapa)
+names(fuente$data)
+```
+
+```text
+[1] "codigo" "nota"
+```
+
+### `build_graph()`
+
+| Argumento | Acepta | Por defecto |
+|---|---|---|
+| `sources` | Lista **con nombres** de resultados de `build_source()` | Obligatorio |
+| `reference_policy` | `"closed"` o `"allow_external"` | `"closed"` |
+
+Devuelve un objeto `fhirbuild_graph`. Trátalo como de solo lectura: si cambias
+los datos, constrúyelo de nuevo.
+
+Qué comprueba:
+
+1. cada ficha cumple la estructura básica que revisa `fhirviews`;
+2. ninguna clave `Tipo/id` se repite, ni siquiera entre tablas;
+3. cada enlace escrito lleva a algún sitio, según la política;
+4. si el enlace incluye `type`, coincide con el destino.
+
+| Situación del enlace | `resolution` | `"closed"` | `"allow_external"` |
+|---|---|---|---|
+| Apunta a una ficha del grafo | `local` | pasa | pasa |
+| `#id` de una ficha contenida en la misma | `contained` | pasa | pasa |
+| `#` desde una ficha contenida hacia la que la contiene | `container` | pasa | pasa |
+| `Tipo/id` que no está en el grafo | `missing` | error | pasa y queda anotado |
+| Dirección `http://` o `https://` | `external` | error | pasa y queda anotado |
+| `urn:uuid:`, `urn:oid:`, `Tipo/id/_history/1` u otra forma | no aparece | error | error |
+
+Usa `"allow_external"` solo si sabes que esas fichas ya están en otro sitio:
+
+```r
+abierto <- build_graph(
+  list(pesos = build_source(pesos[1, ], mapa_pesos)),
+  reference_policy = "allow_external"
+)
+abierto
+build_manifest(abierto)$references[, c("path", "target", "resolution")]
+```
+
+```text
+<fhirbuild_graph> 1 resource(s); 2 literal reference(s); policy: allow_external
+                 path            target resolution
+1   subject.reference   Patient/demo-p1    missing
+2 encounter.reference Encounter/demo-e1    missing
+```
+
+Una dirección completa siempre se anota como `external`, aunque coincida con la
+`base_url` que uses después.
+
+Algunos campos llamados `reference` son direcciones y no enlaces a fichas, como
+`Immunization.education.reference`. Se conservan en el JSON y no aparecen en el
+manifiesto. Las [reglas de R4](https://hl7.org/fhir/R4/references.html) distinguen
+los dos casos.
+
+Las fichas contenidas necesitan una versión de `fhirviews` que las construya
+(la 0.6.0.9000 lo hace; la 0.5.1 y la 0.6.0, no).
+
+### `build_manifest()`
+
+| Argumento | Acepta | Por defecto |
+|---|---|---|
+| `graph` | El resultado de `build_graph()` | Obligatorio |
+
+Devuelve una lista con dos `data.frame`:
+
+- `resources`: `key` (clave de la ficha) y `source` (nombre de tu fuente);
+- `references`: `source` (ficha de origen), `path` (campo), `target` (destino) y
+  `resolution`.
+
+```r
+table(build_manifest(grafo)$resources$source)
+```
+
+```text
+
+atenciones   personas      pesos
+         2          2          2
+```
+
+### `build_resources()`
+
+| Argumento | Acepta | Por defecto |
+|---|---|---|
+| `graph` | El resultado de `build_graph()` | Obligatorio |
+
+Devuelve las fichas como colección de `fhirviews`, para usarlas con sus funciones.
+
+```r
+fichas <- build_resources(grafo)
+length(fichas)
+fichas[[1]]$name[[1]]$family
+```
+
+```text
+[1] 6
+[1] "Paredes"
+```
+
+### `build_bundle_json()`
+
+| Argumento | Acepta | Por defecto |
+|---|---|---|
+| `graph` | El resultado de `build_graph()` | Obligatorio |
+| `type` | `"collection"` (agrupar) o `"transaction"` (vista previa con `PUT`) | `"collection"` |
+| `base_url` | Dirección `http(s)` con la que se forman los `fullUrl`. Obligatoria si hay alguna ficha | `NULL` |
+
+Devuelve un único texto JSON. `base_url` no puede llevar usuario y clave, `?`,
+`#`, `_history` ni partes `.` o `..`. El puerto, si lo pones, va de 1 a 65535. La
+barra final sobra y se quita. Para pruebas usa un dominio `.invalid`, que está
+reservado y no existe.
+
+Un grafo vacío da un Bundle `collection` vacío y un error si pides `transaction`:
+
+```r
+build_bundle_json(build_graph(list()))
+```
+
+```text
+[1] "{\"resourceType\":\"Bundle\",\"type\":\"collection\"}"
+```
+
+### `build_write()`
+
+| Argumento | Acepta | Por defecto |
+|---|---|---|
+| `graph` | El resultado de `build_graph()` | Obligatorio |
+| `path` | Ruta de un archivo en una carpeta que ya existe | Obligatorio |
+| `format` | `"ndjson"`, `"collection"` o `"transaction"` | `"ndjson"` |
+| `overwrite` | `TRUE` para reemplazar un archivo | `FALSE` |
+| `base_url` | Igual que en `build_bundle_json()`. No hace falta con NDJSON | `NULL` |
+
+Devuelve la ruta de forma invisible. Prepara todo el contenido antes de escribir.
+En Linux y macOS, el archivo queda con permisos solo para tu usuario (`600`).
+
+```r
+otra <- build_write(grafo, file.path(carpeta, "copia.ndjson"))
+basename(otra)
+```
+
+```text
+[1] "copia.ndjson"
+```
+
+## Cómo encaja con los demás paquetes
+
+```mermaid
+flowchart LR
+  A["Tus tablas"] --> C["build_source"]
+  B["build_mapping"] --> C
+  C --> D["build_graph<br/>construye con fhirviews"]
+  D --> E{"¿Ids únicos y<br/>enlaces correctos?"}
+  E -->|no| F["Error con el detalle"]
+  E -->|sí| G["build_manifest"]
+  E -->|sí| H["build_write<br/>NDJSON o Bundle"]
+  H -.-> I["Validar y entregar<br/>(fuera del paquete)"]
+```
+
+Es uno de los siete paquetes independientes de la misma familia:
+
+| Paquete | Para qué sirve |
+|---|---|
+| **fhirbuild** | Construir recursos R4 enlazados a partir de varias tablas |
+| [fhirviews](https://github.com/f-slg/fhirviews) | Cliente FHIR, tablas con SQL on FHIR y motor de construcción. Es el único que `fhirbuild` necesita |
+| [fhircore](https://github.com/f-slg/fhircore) | Versiones, identidad, referencias, huellas e informes de cambios |
+| [fhiretl](https://github.com/f-slg/fhiretl) | Cargar NDJSON en SQLite de forma repetible |
+| [fhirsafe](https://github.com/f-slg/fhirsafe) | Seudonimizar recursos R4 y medir el riesgo de reidentificación |
+| [fhircdm](https://github.com/f-slg/fhircdm) | Vistas previas experimentales de FHIR a modelos comunes de datos, como OMOP |
+| [fhirstack](https://github.com/f-slg/fhirstack) | Comprobar qué paquetes de la familia tienes y si son compatibles |
+
+Una vista de `fhirviews` convierte FHIR en tablas y puede dejar datos fuera. Por
+eso no se puede «dar la vuelta» de forma automática: `fhirbuild` te pide un
+mapeo propio para el camino contrario.
+
+## Formatos de entrada y salida
+
+**Entrada.** Cualquier `data.frame` con una fila por ficha. Si tus datos están en
+un CSV, léelo con todas las columnas como texto para no perder ceros:
+
+```r
+csv <- "id,id_persona,kg\ndemo-o1,demo-p1,72.00"
+leidos <- read.csv(text = csv, colClasses = "character")
+str(leidos)
+```
+
+```text
+'data.frame':	1 obs. of  3 variables:
+ $ id        : chr "demo-o1"
+ $ id_persona: chr "demo-p1"
+ $ kg        : chr "72.00"
+```
+
+**Salida NDJSON.** Una ficha por línea. Esta es la primera línea del recorrido:
+
+```json
+{"resourceType":"Patient","id":"demo-p1","name":[{"family":"Paredes","given":["Ana"]}],"gender":"female","birthDate":"1988-04-12"}
+```
+
+**Salida Bundle.** Un único JSON. Cada elemento de `entry` tiene `fullUrl` y
+`resource`; en `transaction`, también `request`. Hay un ejemplo completo en
+[Primeros pasos](#primeros-pasos).
+
+## Errores frecuentes
+
+Los errores propios de `fhirbuild` están en inglés:
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| `Resource type is not supported by the installed fhirviews.` | El tipo está mal escrito o tu `fhirviews` no lo construye. `Bundle` tampoco vale | Mira los [tipos admitidos](#tipos-de-recurso-admitidos) |
+| `fields must be uniquely named source-column strings.` | `fields` no tiene nombres o se repite alguno | Escribe `c(campo = "columna")` |
+| `constants or references are not valid named mappings.` | Usaste `c()` en `constants` en lugar de `list()` | Cámbialo por `list()` |
+| `Source is missing mapped columns: id` | La tabla no tiene esa columna | Compara con `names(tu_tabla)` |
+| `data must be a data.frame with unique, non-empty column names.` | No es un `data.frame` o hay columnas repetidas | Conviértelo con `as.data.frame()` y renombra |
+| `mapping must be created by build_mapping().` | Pasaste otra cosa como mapeo | Usa `build_mapping()` |
+| `sources must be a uniquely named list of build_source() objects.` | Falta la lista o sus nombres | `build_graph(list(personas = fuente))` |
+| `Duplicate resource identities: 1.` | La misma clave `Tipo/id` está en dos tablas | Captura el error y mira `error$keys` |
+| `Graph has 1 unresolved or unsupported literal reference(s).` | Un enlace apunta a una ficha que falta o tiene una forma no admitida | Captura el error y mira `error$references` |
+| `A non-empty Bundle needs an explicit unversioned HTTP(S) base_url.` | Falta `base_url` o lleva `?`, `#`, usuario o un puerto no válido | Usa algo como `"https://ejemplo.invalid/fhir"` |
+| `Bundle identities cannot contain dot path segments.` | Un id es `.` o `..`, o la dirección tiene esas partes | Cambia el id o la dirección |
+| `Cannot create an empty transaction preview.` | El grafo no tiene fichas | Revisa si tus tablas están vacías |
+| `Output exists; set overwrite = TRUE only to replace it.` | El archivo ya existe | Usa otro nombre o `overwrite = TRUE` |
+| `Output must be a file in an existing directory.` | La carpeta no existe o la ruta es una carpeta | Créala con `dir.create()` |
+| `graph must be created by build_graph().` | Pasaste otra cosa como grafo | Usa el resultado de `build_graph()` |
+| `no se pudo encontrar la función "build_capabilities"` | Esa función es de la propuesta 0.2.0 | Mira la [evidencia técnica](docs/EVIDENCIA.md) |
+
+Otros vienen de `fhirviews`. Con R en español salen en español (la versión 0.5.1
+los da siempre en español; las siguientes, en inglés si tu R no está en español). Muchos dicen la fila y el campo
+(«Destino»):
+
+| Mensaje | Causa | Solución |
+|---|---|---|
+| `El mapeo debe incluir id y no repetir destinos.` | Falta `id`, o el mismo campo está en `fields` y en `constants` | Añade `id` y deja cada campo una sola vez |
+| `El destino no existe en FHIR R4.` | El nombre del campo está mal escrito | Búscalo en la [lista de recursos de R4](https://hl7.org/fhir/R4/resourcelist.html) |
+| `Los campos repetidos requieren [indice] o []` | Escribiste `name.family` | Escribe `name[0].family` |
+| `Falta un campo obligatorio o hay tipos de eleccion incompatibles.` | Falta, por ejemplo, `code` en `Observation` | Añádelo a `fields` o `constants` |
+| `Cada fila debe producir un id no vacio y unico.` | Hay ids vacíos o repetidos en la tabla | `tabla$id[duplicated(tabla$id)]` |
+| `Identificador FHIR no valido.` | El id tiene espacios, `_`, tildes o más de 64 caracteres | Usa letras, números, punto y guion |
+| `Fecha u hora FHIR no valida.` | La fecha es un texto como `31/12/1990` | `as.Date(x, "%d/%m/%Y")` |
+| `Se esperaba un decimal finito o su literal JSON.` | El número usa coma: `72,5` | `sub(",", ".", x, fixed = TRUE)` |
+| `Reference.type no coincide con el tipo de la referencia literal.` | Una constante `.type` dice un tipo y el enlace otro | Corrige o quita la constante `.type` |
+| `Se esperaba un booleano.` | Hay texto en un campo de verdadero o falso | Conviértelo a `TRUE` o `FALSE` |
+| `no pertenece al ValueSet requerido` | El código no está en la lista cerrada, como `"M"` en `gender` | Tradúcelo antes, como en el paso 2 |
+
+Cada error propio tiene además una clase, para distinguirlo en un script:
+`fhirbuild_mapping_error`, `fhirbuild_source_error`, `fhirbuild_identity_error`,
+`fhirbuild_reference_error`, `fhirbuild_serialization_error` y
+`fhirbuild_graph_error`. Todas son también `fhirbuild_error`. Los de `fhirviews`
+tienen la clase `fhirviews_error`.
+
+```r
+resultado <- tryCatch(
+  build_graph(list(a = fuentes$personas, b = fuentes$personas)),
+  fhirbuild_identity_error = function(e) e$keys
+)
+resultado
+```
+
+```text
+[1] "Patient/demo-p1" "Patient/demo-p2"
+```
+
+## Preguntas frecuentes
+
+**¿Envía mis datos a algún servidor?**
+No. Solo construye objetos en memoria y escribe los archivos que le pides.
+
+**¿El resultado es FHIR válido?**
+Cumple la estructura básica que revisa `fhirviews`: nombres de campos, campos
+obligatorios, tipos de datos y algunas listas cerradas de códigos. No revisa todas
+las reglas de FHIR, los perfiles ni las terminologías. Usa un validador aparte
+antes de entregar.
+
+**¿Por qué me pide `base_url` si no se conecta?**
+Porque cada ficha de un Bundle necesita una dirección completa que la nombre. Con
+esa dirección, los enlaces `Patient/demo-p1` se entienden dentro del Bundle.
+
+**¿NDJSON o Bundle?**
+NDJSON para cargas de muchas fichas y para `fhiretl`. Bundle cuando te piden un
+solo documento JSON.
+
+**¿Importa el orden de las tablas?**
+No para los enlaces: un peso puede ir antes que su paciente. Sí para el orden de
+salida.
+
+**¿Dos fichas de distinto tipo pueden tener el mismo id?**
+Sí. `Patient/1` y `Encounter/1` son claves distintas.
+
+**¿Crea los ids por mí?**
+No. Deben venir en tus datos. No uses números de documento ni de historia clínica
+como id.
+
+**¿Funciona con millones de filas?**
+Este README no da cifras: el paquete trabaja en memoria y construye las fichas de
+una en una. Prueba con una parte de tus datos antes.
+
+## Seguridad, privacidad y límites
+
+- **Solo datos ficticios.** Es una versión de desarrollo, sin aprobación para uso
+  clínico ni producción.
+- **No anonimiza.** El grafo, el manifiesto y los archivos contienen los ids y los
+  datos que mapeaste. Protégelos como el original.
+- **Una fuente guarda la tabla entera**, también las columnas que no usas. No la
+  guardes ni la compartas pensando que solo lleva lo mapeado.
+- **Los mensajes de error de `fhirbuild` evitan los ids**, pero los objetos de error
+  sí los llevan (`error$keys`, `error$references`). No los publiques.
+- **Una vista previa `transaction` puede reemplazar fichas** si alguien la envía.
+- **Solo R4.** No hay R4B, R5 ni R6 en esta versión.
+- **No resuelve** referencias `urn:`, referencias a versiones (`_history`) ni las que
+  solo llevan `identifier`. Las dos primeras dan error; la última no aparece en el
+  manifiesto.
+- **No detecta referencias vacías**: el enlace simplemente se omite.
+- **La revisión de direcciones es parcial.** Mira la forma del servidor y el puerto,
+  no si la dirección existe.
+- **La interfaz puede cambiar** antes de la primera versión estable.
+
+No publiques registros reales, claves ni direcciones privadas en los issues. Para
+avisar de un fallo de seguridad, lee [SECURITY.md](SECURITY.md).
+
+## Estado, versiones y evidencia
+
+| Versión | Dónde está | Situación |
+|---|---|---|
+| **0.1.0.9000** | El código que acompaña a este README | Desarrollo. Siete funciones, solo R4 |
+| 0.2.0 (propuesta) | Commit [`5daf912`](https://github.com/f-slg/fhirbuild/tree/5daf912fe55df48e7f20b7c8cda103540d83495c) | Preparada y probada aparte. Sin publicar |
+
+Ninguna versión se ha enviado a CRAN. La propuesta y otras ramas experimentales
+tratan modelos oficiales locales, `Parameters`, R5, HL7 v2, CDA y perfiles. Sus
+instrucciones, cifras, ejecuciones de CI, huellas y límites están completos en
+[docs/EVIDENCIA.md](docs/EVIDENCIA.md). Esas pruebas se hicieron sobre commits
+concretos y no demuestran nada sobre otras versiones.
+
+Los cambios de esta versión están en [NEWS.md](NEWS.md) y los planes en
+[ROADMAP.md](ROADMAP.md), ambos en inglés.
+
+## Desarrollo y pruebas
+
+Con el repositorio clonado, desde la carpeta que lo contiene:
+
+```sh
+R CMD build fhirbuild
+R CMD check --no-manual fhirbuild_0.1.0.9000.tar.gz
+```
+
+Necesitas `fhirviews`, `jsonlite` y `testthat` (3.0.0 o posterior). El flujo de
+GitHub Actions del repositorio está configurado para hacer la misma comprobación en
+Linux (R actual y 4.1), Windows y macOS.
+
+Las pruebas cubren mapeos, ids repetidos entre tablas, enlaces que faltan, entradas
+vacías, decimales y protección contra sobrescritura.
+
+| Carpeta | Contenido |
+|---|---|
+| `R/build.R` | Mapeos, fuentes, grafo y comprobación de enlaces |
+| `R/bundle.R` | Bundle y escritura de archivos |
+| `tests/testthat/` | Pruebas con datos inventados |
+| `inst/examples/synthetic.R` | Un ejemplo corto que se instala con el paquete |
+| `docs/` | Evidencia técnica |
+
+Para contribuir, lee [CONTRIBUTING.md](CONTRIBUTING.md). Abre un issue con un
+ejemplo mínimo y ficticio, y con lo que esperabas. Añade pruebas a cada cambio.
+
+## Cómo citar
+
+Indica el commit exacto, porque el número 0.1.0.9000 no identifica una versión
+única:
+
+> Salas Guerrero, R. F. *fhirbuild: Build and Verify Linked FHIR Resources from
+> Tabular Data*. Paquete de R, versión 0.1.0.9000, commit «sha».
+> <https://github.com/f-slg/fhirbuild>
+
+## Licencia y marcas
+
+Código original bajo licencia [MIT](LICENSE.md). Los estándares de HL7 y las
+terminologías tienen sus propios derechos.
+
+HL7® y FHIR® son marcas registradas de Health Level Seven International. Su uso no
+constituye respaldo de HL7. El permiso del nombre FHIR sigue pendiente para una
+publicación formal.
